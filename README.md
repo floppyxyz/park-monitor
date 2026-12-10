@@ -34,61 +34,88 @@ Home-Assistant-Installation kopieren und neu starten.
 
 ## Konfiguration über die Oberfläche
 
+Voraussetzung: Home Assistant 2025.3 oder neuer (Config Subentries).
+
 1. **Einstellungen → Geräte & Dienste → Integration hinzufügen** →
    **Parking Payment Monitor**.
-2. Anbieter auswählen (z. B. FAIR PARKEN).
-3. Fahrzeuge eingeben – ein Fahrzeug pro Zeile im Format
-   `Name: KENNZEICHEN`, z. B.:
+2. Anbieter auswählen (Mehrfachauswahl, z. B. FAIR PARKEN und Wemolo).
+   Die Anbieter werden einmalig für die gesamte Integration gewählt;
+   es gibt nur einen Eintrag „Parking Payment Monitor". Das
+   Abfrageintervall beträgt zunächst **30 Minuten**.
+3. In der Integrationskarte **Fahrzeug hinzufügen** wählen und pro
+   Fahrzeug ausfüllen:
+   - **Name** (optional, z. B. `Kombi`; ohne Name wird das Kennzeichen
+     verwendet)
+   - **Kennzeichen** (Pflicht, z. B. `HH-AB123`)
 
-   ```
-   Kombi: HH-AB123
-   Cabrio: B-KL567
-   ```
-
-   Ohne Name wird das Kennzeichen als Name verwendet.
-4. Der Anbieter wird mit einem Abfrageintervall von **30 Minuten**
-   angelegt.
-
-Jeder weitere Anbieter wird als eigene Integration-Instanz
-hinzugefügt (**Integration hinzufügen** → Anbieter wählen) – so können
-beliebig viele Anbieter parallel mit jeweils eigenen Fahrzeugen und
-Intervallen überwacht werden.
+   Jedes Fahrzeug ist ein eigenes Gerät (Config Subentry) und wird bei
+   allen gewählten Anbietern abgefragt. Ein Fahrzeug kann über
+   **Neu konfigurieren** geändert werden. Dasselbe Kennzeichen kann nur
+   einmal angelegt werden – in jeder Schreibweise
+   (`HH-AB123`, `hh ab 123`, `HHAB123`).
 
 **Nachträglich ändern:** In der Integrationskarte **Konfigurieren**
 wählen. Das Menü bietet:
 
-- **Fahrzeuge bearbeiten** – komplette Liste neu eingeben (Hinzufügen
-  und Entfernen).
-- **Abfrageintervall ändern** – in Minuten (5–1440).
-- **Anbieter-Einstellungen ändern** – nur wenn der Anbieter eigene
-  Felder deklariert (z. B. API-Schlüssel).
+- **Anbieter** – ausgewählte Anbieter ändern.
+- **Anbieter-Einstellungen** – nur wenn ein Anbieter eigene Felder
+  deklariert (z. B. API-Schlüssel).
+- **Abfrageintervall** – in Minuten (5–1440, Standard 30).
+- **Summen-Sensoren** – die Gesamt-Entitäten über alle Fahrzeuge ein-
+  oder ausschalten.
 
 Änderungen laden die Integration automatisch neu.
 
+**Upgrade von 1.x:** Die Version 2.0 ist nicht abwärtskompatibel. Alte
+Einträge starten nicht mehr (Hinweis im Log). Integration entfernen und
+neu hinzufügen.
+
 ## Entitäten
 
-Pro Kombination aus Anbieter und Fahrzeug:
+Beispiel für das Fahrzeug „Kombi" (jedes Fahrzeug ist ein Gerät).
+
+Pro Anbieter und Fahrzeug (hier FAIR PARKEN; analog `wemolo`):
 
 | Entität | Bedeutung |
 |---|---|
-| `binary_sensor.parking_payment_monitor_<anbieter>_<fahrzeug>_offen` | `on` = mind. ein offener Vorgang, `off` = Abfrage erfolgreich ohne offene Vorgänge, `unavailable` = Abfrage fehlgeschlagen |
-| `sensor.parking_payment_monitor_<anbieter>_<fahrzeug>_anzahl` | Anzahl offener Vorgänge |
-| `sensor.parking_payment_monitor_<anbieter>_<fahrzeug>_betrag` | Offener Gesamtbetrag (falls der Anbieter Beträge liefert) |
+| `binary_sensor.kombi_fair_parken_offen` | `on` = mind. ein offener Vorgang, `off` = Abfrage erfolgreich ohne offene Vorgänge, `unavailable` = Abfrage fehlgeschlagen |
+| `sensor.kombi_fair_parken_anzahl` | Anzahl offener Vorgänge |
+| `sensor.kombi_fair_parken_betrag` | Offener Gesamtbetrag (falls der Anbieter Beträge liefert) |
 
-Attribute (soweit verfügbar): `provider`, `license_plate`, `location`,
-`started_at` (Einfahrt), `ended_at` (Ausfahrt), `duration_seconds`,
-`amount_due`, `payment_deadline`, `payment_url`, `status`,
-`last_success` (letzte erfolgreiche Abfrage) und `all_open_sessions`.
-
-Zusätzlich aggregiert über alle Anbieter und Fahrzeuge:
+Pro Fahrzeug über alle Anbieter (Summe):
 
 | Entität | Bedeutung |
 |---|---|
+| `binary_sensor.kombi_offen` | Mind. ein offener Vorgang bei irgendeinem Anbieter |
+| `sensor.kombi_anzahl` | Gesamtzahl offener Vorgänge |
+| `sensor.kombi_betrag` | Gesamter offener Betrag |
+
+Attribute der Fahrzeug-Summen: `failed_providers`, `license_plate`.
+
+Optional (Summen-Sensoren in den Optionen aktiviert) über alle
+Fahrzeuge:
+
+| Entität | Bedeutung |
+|---|---|
+| `binary_sensor.parking_payment_monitor_gesamt_offen` | Mind. ein offener Vorgang |
 | `sensor.parking_payment_monitor_gesamt_anzahl` | Gesamtzahl offener Vorgänge |
-| `sensor.parking_payment_monitor_gesamt_betrag` | Gesamter offener Betrag |
+| `sensor.parking_payment_monitor_gesamt_betrag` | Gesamter offener Betrag (Attribut `failed`) |
 
-Die Unique IDs enthalten Anbieter und Kennzeichen und bleiben beim
-Umbenennen des Fahrzeugs stabil.
+**Ausfallsichere Summen:** „offen" ist `on`, sobald irgendein Anbieter
+einen offenen Vorgang meldet. Meldet keiner einen und ist mindestens
+ein Anbieter fehlgeschlagen (oder ein aktivierter Anbieter noch
+unbekannt), ist die Summe `unavailable` – nie `off`; `off` gibt es nur,
+wenn alle Anbieter geantwortet haben. „Anzahl" und „Betrag" sind
+`unavailable`, sobald ein Anbieter fehlgeschlagen ist; „Betrag" ist
+`unknown`, wenn ein offener Vorgang keinen Betrag hat.
+Authentifizierungsfehler betreffen nur die jeweilige Kombination aus
+Fahrzeug und Anbieter.
+
+Attribute der Anbieter-Entitäten (soweit verfügbar): `provider`,
+`license_plate`, `location`, `started_at` (Einfahrt), `ended_at`
+(Ausfahrt), `duration_seconds`, `amount_due`, `payment_deadline`,
+`payment_url`, `status`, `last_success` (letzte erfolgreiche Abfrage)
+und `all_open_sessions`.
 
 ## Automatisierungen (Events)
 
@@ -147,13 +174,17 @@ triggers:
     at: "18:00:00"
 conditions:
   - condition: state
-    entity_id: binary_sensor.parking_payment_monitor_fair_parken_kombi_offen
+    entity_id: binary_sensor.kombi_offen
     state: "on"
 actions:
   - action: notify.mobile_app
     data:
       message: "Achtung: Es gibt noch einen offenen Parkvorgang (Kombi)."
 ```
+
+Fällt ein Anbieter aus, wird `binary_sensor.kombi_offen` `unavailable`
+statt `off` – die Bedingung oben löst dann bewusst nicht fälschlich
+„alles in Ordnung" aus.
 
 Manuelles Aktualisieren einzelner Entitäten funktioniert über den
 Standard-Service `homeassistant.update_entity`.
@@ -298,5 +329,4 @@ python -m venv .venv
 
 Abgedeckt: Provider-Registry, FAIR-PARKEN-API inkl. Normalisierung und
 Fehlerfällen, Coordinator (Events, Fehlerisolation, Aggregation),
-mehrere Fahrzeuge, mehrere parallele Anbieter, unterschiedliche
-Intervalle, Entitäten und Statuswechsel, Config Flow und Options Flow.
+mehrere Fahrzeuge und Anbieter, ausfallsichere Summen, Entitäten und Statuswechsel, Config Flow, Fahrzeug-Subentries und Options Flow.

@@ -10,5 +10,5 @@
   "loggers": ["custom_components.parking_payment_monitor"],
   "requirements": [],
   "single_config_entry": true,
-  "version": "1.0.0"
+  "version": "2.0.0"
 }
