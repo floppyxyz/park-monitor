@@ -34,7 +34,7 @@ Home-Assistant-Installation kopieren und neu starten.
 
 ## Konfiguration über die Oberfläche
 
-Voraussetzung: Home Assistant 2025.3 oder neuer (Config Subentries).
+Voraussetzung: Home Assistant 2025.4 oder neuer (Config Subentries).
 
 1. **Einstellungen → Geräte & Dienste → Integration hinzufügen** →
    **Parking Payment Monitor**.
@@ -91,7 +91,15 @@ Pro Fahrzeug über alle Anbieter (Summe):
 | `sensor.kombi_anzahl` | Gesamtzahl offener Vorgänge |
 | `sensor.kombi_betrag` | Gesamter offener Betrag |
 
-Attribute der Fahrzeug-Summen: `failed_providers`, `license_plate`.
+Attribut der Fahrzeug-Summen: `license_plate`.
+
+Warum eine Summe `unavailable` ist, zeigt der Diagnose-Sensor
+`sensor.kombi_fehler`: Er ist immer verfügbar, sein Zustand ist die
+Anzahl fehlgeschlagener Anbieter, die Attribute `failed_providers` und
+`errors` nennen Anbieter und Fehlertext. (Home Assistant blendet
+Attribute nicht verfügbarer Entitäten aus, daher stehen sie nicht an
+den Summen.) Fällt die gesamte Abfrage aus, zählen alle aktivierten
+Anbieter als fehlgeschlagen.
 
 Optional (Option **Summen-Sensoren**, standardmäßig an) über alle
 Fahrzeuge:
@@ -100,7 +108,8 @@ Fahrzeuge:
 |---|---|
 | `binary_sensor.parking_payment_monitor_gesamt_offen` | Mind. ein offener Vorgang |
 | `sensor.parking_payment_monitor_gesamt_anzahl` | Gesamtzahl offener Vorgänge |
-| `sensor.parking_payment_monitor_gesamt_betrag` | Gesamter offener Betrag (Attribut `failed`) |
+| `sensor.parking_payment_monitor_gesamt_betrag` | Gesamter offener Betrag |
+| `sensor.parking_payment_monitor_gesamt_fehler` | Diagnose: Anzahl fehlgeschlagener Fahrzeug/Anbieter-Paare, Attribut `failed` („Fahrzeug / Anbieter“) |
 
 **Ausfallsichere Summen:** „offen" ist `on`, sobald irgendein Anbieter
 einen offenen Vorgang meldet. Meldet keiner einen und ist mindestens
@@ -133,6 +142,10 @@ Jedes Event enthält `provider`, `vehicle`, `license_plate` und
 (außer beim Fehler-Event) die Sitzungsfelder. Doppelte Benachrichtigungen
 bei wiederholten Abfragen werden unterdrückt: Pro Sitzung gibt es genau
 ein `open_session`-Event und höchstens ein `payment_deadline`-Event.
+Ein Neustart oder ein Neuladen der Integration (Fahrzeug hinzufügen,
+ändern oder entfernen, Optionen ändern) setzt die Sitzungsverfolgung
+zurück: `open_session` (und ggf. `payment_deadline`) werden dann für noch
+offene Vorgänge einmal erneut ausgelöst.
 
 **Beispiel: Benachrichtigung bei neuem offenen Parkvorgang**
 

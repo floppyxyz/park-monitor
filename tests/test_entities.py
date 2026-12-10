@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import aiohttp
+from homeassistant.const import EntityCategory
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -25,6 +26,8 @@ TOTAL_AMOUNT = "sensor.kombi_betrag"
 HUB_OPEN = "binary_sensor.parking_payment_monitor_gesamt_offen"
 HUB_COUNT = "sensor.parking_payment_monitor_gesamt_anzahl"
 HUB_AMOUNT = "sensor.parking_payment_monitor_gesamt_betrag"
+TOTAL_ERROR = "sensor.kombi_fehler"
+HUB_ERROR = "sensor.parking_payment_monitor_gesamt_fehler"
 
 
 def sub_id(entry, title: str) -> str:
@@ -296,3 +299,65 @@ async def test_unknown_provider_counts_as_failed_in_totals(hass) -> None:
     assert hub.state == "on"
     assert hub.attributes["failed"] == ["Kombi / does_not_exist"]
     assert hass.states.get(TOTAL_COUNT).state == "unavailable"
+
+
+async def test_error_sensors_all_ok(hass) -> None:
+    entry = make_entry()
+    await setup(hass, entry)
+    vehicle = hass.states.get(TOTAL_ERROR)
+    assert vehicle.state == "0"
+    assert vehicle.attributes["failed_providers"] == []
+    hub = hass.states.get(HUB_ERROR)
+    assert hub.state == "0"
+    assert hub.attributes["failed"] == []
+    ent_reg = er.async_get(hass)
+    sid = sub_id(entry, "Kombi")
+    assert ent_reg.async_get(TOTAL_ERROR).unique_id == f"{sid}_fehler"
+    assert ent_reg.async_get(HUB_ERROR).unique_id == "gesamt_fehler"
+    assert ent_reg.async_get(TOTAL_ERROR).entity_category is EntityCategory.DIAGNOSTIC
+
+
+async def test_error_sensor_explains_unavailable_total(hass, fair_parken_http) -> None:
+    entry = make_entry(providers=["mock", "fair_parken"])
+    await setup(hass, entry)
+    fair_parken_fails(fair_parken_http)
+    await refresh(hass, entry)
+
+    assert hass.states.get(TOTAL_OPEN).state == "unavailable"
+    vehicle = hass.states.get(TOTAL_ERROR)
+    assert vehicle.state == "1"
+    assert vehicle.attributes["failed_providers"] == ["FAIR PARKEN"]
+    assert "connection refused" in vehicle.attributes["errors"]["FAIR PARKEN"]
+    hub = hass.states.get(HUB_ERROR)
+    assert hub.state == "1"
+    assert hub.attributes["failed"] == ["Kombi / FAIR PARKEN"]
+
+
+async def test_error_sensors_available_on_coordinator_failure(hass) -> None:
+    entry = make_entry()
+    await setup(hass, entry)
+    MockProvider.set_error("HH-AB123", RuntimeError("api down"))
+    await refresh(hass, entry)
+
+    assert hass.states.get(TOTAL_COUNT).state == "unavailable"
+    vehicle = hass.states.get(TOTAL_ERROR)
+    assert vehicle.state == "1"
+    assert vehicle.attributes["failed_providers"] == ["Mock Parken"]
+    assert "all 1 vehicle/provider pair" in vehicle.attributes["errors"]["Mock Parken"]
+    hub = hass.states.get(HUB_ERROR)
+    assert hub.state == "1"
+    assert hub.attributes["failed"] == ["Kombi / Mock Parken"]
+
+
+async def test_entities_carry_subentry_id(hass) -> None:
+    entry = make_entry()
+    await setup(hass, entry)
+    ent_reg = er.async_get(hass)
+    sid = sub_id(entry, "Kombi")
+    for entity_id in (
+        PAIR_OPEN, PAIR_COUNT, PAIR_AMOUNT,
+        TOTAL_OPEN, TOTAL_COUNT, TOTAL_AMOUNT, TOTAL_ERROR,
+    ):
+        assert ent_reg.async_get(entity_id).config_subentry_id == sid, entity_id
+    for entity_id in (HUB_OPEN, HUB_COUNT, HUB_AMOUNT, HUB_ERROR):
+        assert ent_reg.async_get(entity_id).config_subentry_id is None, entity_id

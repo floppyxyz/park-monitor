@@ -39,13 +39,18 @@ def _is_ok(r: PairResult) -> bool:
     )
 
 
+def failed_results(results: Iterable[PairResult]) -> list[PairResult]:
+    """Results that count as failed (same definition as in the totals)."""
+    return [r for r in results if not _is_ok(r)]
+
+
 def compute_total(
     results: Iterable[PairResult], label: Callable[[PairResult], str]
 ) -> Total:
     """Combine results without ever hiding unknown parts."""
     items = list(results)
     ok = [r for r in items if _is_ok(r)]
-    failed = [label(r) for r in items if not _is_ok(r)]
+    failed = [label(r) for r in failed_results(items)]
 
     any_open = any(r.open_count > 0 for r in ok)
     if any_open:

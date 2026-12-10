@@ -135,6 +135,20 @@ async def test_duplicate_plate_other_spelling_rejected(hass) -> None:
     assert len(entry.subentries) == 1
 
 
+async def test_invalid_plate_rejected(hass) -> None:
+    entry = make_entry(vehicles=[])
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "vehicle"), context={"source": "user"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"name": "Kombi", "plate": " - - "}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"plate": "invalid_plate"}
+    assert len(entry.subentries) == 0
+
+
 async def test_vehicle_name_defaults_to_plate(hass) -> None:
     entry = make_entry(vehicles=[])
     entry.add_to_hass(hass)

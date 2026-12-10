@@ -7,12 +7,19 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ParkingConfigEntry
-from .const import ENTITY_SUFFIX_ANZAHL, ENTITY_SUFFIX_BETRAG
-from .entity import HubTotalEntity, PairEntity, VehicleTotalEntity
+from .const import ENTITY_SUFFIX_ANZAHL, ENTITY_SUFFIX_BETRAG, ENTITY_SUFFIX_FEHLER
+from .entity import (
+    HubTotalEntity,
+    PairEntity,
+    VehicleTotalEntity,
+    hub_failures,
+    vehicle_failures,
+)
 
 
 async def async_setup_entry(
@@ -27,6 +34,7 @@ async def async_setup_entry(
             [
                 HubCountSensor(runtime, entry, ENTITY_SUFFIX_ANZAHL),
                 HubAmountSensor(runtime, entry, ENTITY_SUFFIX_BETRAG),
+                HubErrorSensor(runtime, entry),
             ]
         )
     for vehicle in runtime.coordinator.vehicles:
@@ -44,6 +52,7 @@ async def async_setup_entry(
         entities.append(
             VehicleAmountSensor(runtime, entry, vehicle, ENTITY_SUFFIX_BETRAG)
         )
+        entities.append(VehicleErrorSensor(runtime, entry, vehicle))
         async_add_entities(entities, config_subentry_id=vehicle.subentry_id)
 
 
@@ -128,3 +137,65 @@ class HubCountSensor(_TotalCount, HubTotalEntity, SensorEntity):
 
 class HubAmountSensor(_TotalAmount, HubTotalEntity, SensorEntity):
     """Open amount over all vehicles and providers."""
+
+
+class VehicleErrorSensor(VehicleTotalEntity, SensorEntity):
+    """Diagnostic: number of failed providers of one vehicle.
+
+    Always available: HA hides the attributes of unavailable entities,
+    so the failure reason cannot live on the totals.
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:alert-circle-outline"
+
+    def __init__(self, runtime, entry, vehicle) -> None:
+        super().__init__(runtime, entry, vehicle, ENTITY_SUFFIX_FEHLER)
+
+    @property
+    def _failures(self) -> dict[str, str]:
+        return vehicle_failures(self.coordinator, self._vehicle, self._provider_ids)
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def native_value(self) -> int:
+        return len(self._failures)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        failures = self._failures
+        return {
+            "failed_providers": list(failures),
+            "errors": failures,
+            "license_plate": self._vehicle.plate,
+        }
+
+
+class HubErrorSensor(HubTotalEntity, SensorEntity):
+    """Diagnostic: number of failed (vehicle, provider) pairs."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:alert-circle-outline"
+
+    def __init__(self, runtime, entry) -> None:
+        super().__init__(runtime, entry, ENTITY_SUFFIX_FEHLER)
+
+    @property
+    def _failures(self) -> dict[str, str]:
+        return hub_failures(self.coordinator, self._provider_ids)
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def native_value(self) -> int:
+        return len(self._failures)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        failures = self._failures
+        return {"failed": list(failures), "errors": failures}

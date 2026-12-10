@@ -132,6 +132,12 @@
       },
       "hub_betrag": {
         "name": "Gesamt Betrag"
+      },
+      "total_fehler": {
+        "name": "Fehler"
+      },
+      "hub_fehler": {
+        "name": "Gesamt Fehler"
       }
     }
   }

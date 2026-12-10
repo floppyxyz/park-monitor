@@ -38,6 +38,4 @@ SESSION_PERSISTENCE_TIMEOUT_S: Final = 86400
 ENTITY_SUFFIX_OFFEN: Final = "offen"
 ENTITY_SUFFIX_ANZAHL: Final = "anzahl"
 ENTITY_SUFFIX_BETRAG: Final = "betrag"
-ENTITY_SUFFIX_GESAMT_OFFEN: Final = "gesamt_offen"
-ENTITY_SUFFIX_GESAMT_ANZAHL: Final = "gesamt_anzahl"
-ENTITY_SUFFIX_GESAMT_BETRAG: Final = "gesamt_betrag"
+ENTITY_SUFFIX_FEHLER: Final = "fehler"

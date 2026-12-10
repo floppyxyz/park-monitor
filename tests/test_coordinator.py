@@ -348,6 +348,33 @@ async def test_multiple_providers_per_vehicle(hass) -> None:
     assert len(coord.all_results()) == 2
 
 
+async def test_malformed_session_fails_only_its_own_pair(hass) -> None:
+    """A session whose processing raises must not fail the whole cycle."""
+    from datetime import datetime, timedelta
+
+    class BadProvider(MockProvider):
+        async def get_open_sessions(self, plate):
+            session = MockProvider.make_session(plate)
+            # naive datetime: comparing with the aware "now" raises
+            session.payment_deadline = datetime(2030, 1, 1) + timedelta(hours=1)
+            return [session]
+
+    MockProvider.reset()
+    errors = async_capture_events(hass, EVENT_UPDATE_ERROR)
+    coord = ParkingCoordinator(
+        hass,
+        {"mock": MockProvider({}), "bad": BadProvider({})},
+        [VehicleConfig("s1", "Kombi", "HH-AB123")],
+        30,
+    )
+    result = await coord._async_update_data()
+    assert result[("s1", "mock")].error is None
+    assert result[("s1", "bad")].error is not None
+    assert result[("s1", "bad")].open_count is None
+    await hass.async_block_till_done()
+    assert [e.data["provider"] for e in errors] == ["bad"]
+
+
 async def test_all_results_without_data(hass) -> None:
     coord = ParkingCoordinator(hass, {"mock": MockProvider({})}, [], 30)
     assert coord.all_results() == []

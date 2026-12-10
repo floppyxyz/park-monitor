@@ -50,9 +50,11 @@ def test_expected_unique_ids() -> None:
         f"{sid}_offen",
         f"{sid}_anzahl",
         f"{sid}_betrag",
+        f"{sid}_fehler",
         "gesamt_offen",
         "gesamt_anzahl",
         "gesamt_betrag",
+        "gesamt_fehler",
     }
     assert expected_unique_ids(entry) == expected
     no_agg = make_entry(options={"aggregate_sensors": False})

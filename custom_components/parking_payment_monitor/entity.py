@@ -4,6 +4,9 @@ Entity layout per hub entry:
 - per (vehicle, enabled provider) pair: ``offen``, ``anzahl``, ``betrag``
 - per vehicle: fail-safe totals ``offen``, ``anzahl``, ``betrag``
 - hub (optional): ``gesamt_offen``, ``gesamt_anzahl``, ``gesamt_betrag``
+- diagnostic ``fehler`` sensor per vehicle and (optional) on the hub; always
+  available and listing the failed providers (HA drops the attributes of
+  unavailable entities, so the totals cannot carry the reason)
 
 Unique ids are built from subentry and provider ids, never from the
 plate, so renaming a vehicle or correcting its plate keeps the entities.
@@ -11,7 +14,7 @@ plate, so renaming a vehicle or correcting its plate keeps the entities.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -23,12 +26,13 @@ from .const import (
     DOMAIN,
     ENTITY_SUFFIX_ANZAHL,
     ENTITY_SUFFIX_BETRAG,
+    ENTITY_SUFFIX_FEHLER,
     ENTITY_SUFFIX_OFFEN,
     PROVIDERS,
 )
 from .coordinator import CoordinatorResult, ParkingCoordinator, vehicles_from_entry
 from .models import VehicleConfig
-from .totals import Total, compute_total
+from .totals import Total, compute_total, failed_results
 
 if TYPE_CHECKING:
     from . import RuntimeData
@@ -58,16 +62,20 @@ def expected_unique_ids(entry: ConfigEntry) -> set[str]:
     providers = enabled_provider_ids(entry)
     expected: set[str] = set()
     for vehicle in vehicles_from_entry(entry):
+        expected.add(unique_id(vehicle.subentry_id, None, ENTITY_SUFFIX_FEHLER))
         for suffix in SUFFIXES:
             expected.add(unique_id(vehicle.subentry_id, None, suffix))
             for provider_id in providers:
                 expected.add(unique_id(vehicle.subentry_id, provider_id, suffix))
     if aggregate_enabled(entry):
-        expected.update(unique_id(None, None, HUB_PREFIX + s) for s in SUFFIXES)
+        expected.update(
+            unique_id(None, None, HUB_PREFIX + s)
+            for s in (*SUFFIXES, ENTITY_SUFFIX_FEHLER)
+        )
     return expected
 
 
-def vehicle_device_info(entry: ConfigEntry, vehicle: VehicleConfig) -> DeviceInfo:
+def vehicle_device_info(vehicle: VehicleConfig) -> DeviceInfo:
     """Device of one vehicle (subentry)."""
     return DeviceInfo(
         identifiers={(DOMAIN, vehicle.subentry_id)},
@@ -158,6 +166,53 @@ def hub_total(coordinator: ParkingCoordinator, provider_ids: Sequence[str]) -> T
     )
 
 
+_UPDATE_FAILED = "update failed"
+
+
+def _failures(
+    coordinator: ParkingCoordinator,
+    results: list[CoordinatorResult],
+    label: Callable[[CoordinatorResult], str],
+) -> dict[str, str]:
+    """Failed pairs as ``{label: error text}``, same definition as totals.
+
+    If the last coordinator update failed, every pair counts as failed.
+    """
+    if coordinator.last_update_success:
+        return {label(r): r.error or "invalid result" for r in failed_results(results)}
+    reason = str(coordinator.last_exception or _UPDATE_FAILED)
+    return {label(r): r.error or reason for r in results}
+
+
+def vehicle_failures(
+    coordinator: ParkingCoordinator,
+    vehicle: VehicleConfig,
+    provider_ids: Sequence[str],
+) -> dict[str, str]:
+    """Failed enabled providers of one vehicle with their error text."""
+    return _failures(
+        coordinator,
+        _pair_results(coordinator, vehicle, provider_ids),
+        lambda r: _display_name(coordinator, r.provider_id),
+    )
+
+
+def hub_failures(
+    coordinator: ParkingCoordinator, provider_ids: Sequence[str]
+) -> dict[str, str]:
+    """Failed (vehicle, provider) pairs with their error text."""
+    results = [
+        r
+        for vehicle in coordinator.vehicles
+        for r in _pair_results(coordinator, vehicle, provider_ids)
+    ]
+    return _failures(
+        coordinator,
+        results,
+        lambda r: f"{r.vehicle_name} / {_display_name(coordinator, r.provider_id)}",
+    )
+
+
 class ParkingEntity(CoordinatorEntity[ParkingCoordinator]):
     """Base: named via translation keys, unavailable on coordinator failure."""
 
@@ -189,7 +244,7 @@ class PairEntity(ParkingEntity):
         self._attr_translation_placeholders = {
             "provider": runtime.providers[provider_id].display_name
         }
-        self._attr_device_info = vehicle_device_info(entry, vehicle)
+        self._attr_device_info = vehicle_device_info(vehicle)
 
     @property
     def _result(self) -> CoordinatorResult | None:
@@ -229,7 +284,7 @@ class VehicleTotalEntity(ParkingEntity):
         )
         self._vehicle = vehicle
         self._provider_ids = enabled_provider_ids(entry)
-        self._attr_device_info = vehicle_device_info(entry, vehicle)
+        self._attr_device_info = vehicle_device_info(vehicle)
 
     @property
     def _total(self) -> Total:

@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -158,6 +157,7 @@ class ParkingCoordinator(DataUpdateCoordinator[dict[PairKey, CoordinatorResult]]
         """Query one pair; never raises."""
         try:
             sessions = await provider.get_open_sessions(vehicle.plate)
+            return self._process_success(vehicle, provider_id, sessions, now)
         except Exception as err:  # noqa: BLE001 - provider isolation
             _LOGGER.warning(
                 "Provider %s failed for plate %s: %s",
@@ -167,7 +167,6 @@ class ParkingCoordinator(DataUpdateCoordinator[dict[PairKey, CoordinatorResult]]
             )
             self._emit_update_error(vehicle, provider_id, err)
             return self._error_result(vehicle, provider_id, err)
-        return self._process_success(vehicle, provider_id, sessions, now)
 
     def _previous(self, vehicle: VehicleConfig, provider_id: str) -> CoordinatorResult | None:
         if self.data is None:
