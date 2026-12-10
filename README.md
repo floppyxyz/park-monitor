@@ -50,19 +50,20 @@ Voraussetzung: Home Assistant 2025.3 oder neuer (Config Subentries).
 
    Jedes Fahrzeug ist ein eigenes Gerät (Config Subentry) und wird bei
    allen gewählten Anbietern abgefragt. Ein Fahrzeug kann über
-   **Neu konfigurieren** geändert werden. Dasselbe Kennzeichen kann nur
+   **Fahrzeug bearbeiten** geändert werden. Dasselbe Kennzeichen kann nur
    einmal angelegt werden – in jeder Schreibweise
    (`HH-AB123`, `hh ab 123`, `HHAB123`).
 
 **Nachträglich ändern:** In der Integrationskarte **Konfigurieren**
 wählen. Das Menü bietet:
 
-- **Anbieter** – ausgewählte Anbieter ändern.
-- **Anbieter-Einstellungen** – nur wenn ein Anbieter eigene Felder
-  deklariert (z. B. API-Schlüssel).
-- **Abfrageintervall** – in Minuten (5–1440, Standard 30).
+- **Anbieter wählen** – ausgewählte Anbieter ändern.
+- **Anbieter-Einstellungen ändern** – nur wenn ein Anbieter eigene
+  Felder deklariert (z. B. API-Schlüssel).
+- **Abfrageintervall ändern** – in Minuten (5–1440, Standard 30).
 - **Summen-Sensoren** – die Gesamt-Entitäten über alle Fahrzeuge ein-
-  oder ausschalten.
+  oder ausschalten (standardmäßig eingeschaltet).
+- **Fertig** – Menü beenden.
 
 Änderungen laden die Integration automatisch neu.
 
@@ -92,7 +93,7 @@ Pro Fahrzeug über alle Anbieter (Summe):
 
 Attribute der Fahrzeug-Summen: `failed_providers`, `license_plate`.
 
-Optional (Summen-Sensoren in den Optionen aktiviert) über alle
+Optional (Option **Summen-Sensoren**, standardmäßig an) über alle
 Fahrzeuge:
 
 | Entität | Bedeutung |
@@ -329,4 +330,5 @@ python -m venv .venv
 
 Abgedeckt: Provider-Registry, FAIR-PARKEN-API inkl. Normalisierung und
 Fehlerfällen, Coordinator (Events, Fehlerisolation, Aggregation),
-mehrere Fahrzeuge und Anbieter, ausfallsichere Summen, Entitäten und Statuswechsel, Config Flow, Fahrzeug-Subentries und Options Flow.
+mehrere Fahrzeuge und Anbieter, ausfallsichere Summen, Entitäten und
+Statuswechsel, Config Flow, Fahrzeug-Subentries und Options Flow.
