@@ -3,6 +3,7 @@
 ## 2.0.0 (2026-12-10)
 
 **Breaking:** remove the integration and add it again after updating.
+Requires Home Assistant 2025.4 or newer.
 
 - Vehicles are devices, added via "Add vehicle" (config subentries;
   name optional, plate required, reconfigurable, duplicate plates in
@@ -10,7 +11,10 @@
 - One entry for all providers; providers are chosen once.
 - Fail-safe totals per vehicle and overall: never "off" when a
   provider failed.
-- Auth errors are isolated per vehicle and provider.
+- Diagnostic "Fehler" sensor per vehicle and overall that stays
+  available and lists the failing providers.
+- Auth errors and malformed provider data are isolated per vehicle and
+  provider.
 - Removed per-provider entries and per-vehicle provider fields.
 
 ## 1.0.0 (2026-10-29)
