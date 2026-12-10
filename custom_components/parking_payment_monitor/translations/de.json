@@ -1,0 +1,73 @@
+{
+  "title": "Parking Payment Monitor",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Parking Payment Monitor",
+        "description": "Alle Anbieter gleichzeitig prüfen oder einen einzelnen Anbieter einrichten.",
+        "data": {
+          "mode": "Modus"
+        }
+      },
+      "provider_settings": {
+        "title": "Anbieter-Einstellungen",
+        "description": "Der Anbieter {provider} benötigt zusätzliche Einstellungen."
+      },
+      "vehicles": {
+        "title": "Fahrzeuge",
+        "description": "Ein Fahrzeug pro Zeile im Format `Name: KENNZEICHEN`. Der Name ist optional, z. B. `Kombi: HH-AB123` oder nur `HH-AB123`.",
+        "data": {
+          "vehicles_text": "Fahrzeuge"
+        }
+      }
+    },
+    "error": {
+      "unknown_provider": "Unbekannter Anbieter ausgewählt.",
+      "invalid_configuration": "Die Anbieter-Einstellungen sind ungültig.",
+      "no_vehicles": "Gib mindestens ein Fahrzeug ein."
+    },
+    "abort": {
+      "no_providers": "Keine Parkplatz-Anbieter verfügbar.",
+      "entries_created": "Alle Anbieter wurden als separate Einträge eingerichtet. Passe jeden Anbieter unter seinem eigenen Integrationseintrag an."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Parking Payment Monitor Optionen",
+        "menu_options": {
+          "vehicles": "Fahrzeuge bearbeiten",
+          "interval": "Abfrageintervall ändern",
+          "provider_settings": "Anbieter-Einstellungen ändern",
+          "done": "Fertig"
+        }
+      },
+      "vehicles": {
+        "title": "Fahrzeuge bearbeiten",
+        "description": "Aktuelle Fahrzeuge:\n\n{current}\n\nGib die neue vollständige Liste ein, ein Fahrzeug pro Zeile im Format `Name: KENNZEICHEN`.",
+        "data": {
+          "vehicles_text": "Fahrzeuge"
+        }
+      },
+      "interval": {
+        "title": "Abfrageintervall",
+        "description": "Abfrageintervall in Minuten.",
+        "data": {
+          "scan_interval": "Intervall (Minuten)"
+        }
+      },
+      "provider_settings": {
+        "title": "Anbieter-Einstellungen",
+        "description": "Ändere die anbieterspezifischen Einstellungen."
+      }
+    },
+    "error": {
+      "invalid_configuration": "Die Anbieter-Einstellungen sind ungültig.",
+      "no_vehicles": "Gib mindestens ein Fahrzeug ein.",
+      "unknown_provider": "Unbekannter Anbieter."
+    },
+    "abort": {
+      "unknown_provider": "Unbekannter Anbieter."
+    }
+  }
+}

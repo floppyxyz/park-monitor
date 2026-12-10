@@ -1,0 +1,73 @@
+{
+  "title": "Parking Payment Monitor",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Parking Payment Monitor",
+        "description": "Check all providers at once or set up a single provider.",
+        "data": {
+          "mode": "Mode"
+        }
+      },
+      "provider_settings": {
+        "title": "Provider settings",
+        "description": "The provider {provider} requires additional settings."
+      },
+      "vehicles": {
+        "title": "Vehicles",
+        "description": "One vehicle per line in the format `Name: PLATE`. The name is optional, e.g. `Kombi: HH-AB123` or just `HH-AB123`.",
+        "data": {
+          "vehicles_text": "Vehicles"
+        }
+      }
+    },
+    "error": {
+      "unknown_provider": "Unknown provider selected.",
+      "invalid_configuration": "The provider settings are invalid.",
+      "no_vehicles": "Enter at least one vehicle."
+    },
+    "abort": {
+      "no_providers": "No parking providers are available.",
+      "entries_created": "All providers were set up as separate entries. Adjust each provider under its own integration entry."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Parking Payment Monitor options",
+        "menu_options": {
+          "vehicles": "Edit vehicles",
+          "interval": "Change query interval",
+          "provider_settings": "Change provider settings",
+          "done": "Done"
+        }
+      },
+      "vehicles": {
+        "title": "Edit vehicles",
+        "description": "Current vehicles:\n\n{current}\n\nEnter the new complete list, one vehicle per line in the format `Name: PLATE`.",
+        "data": {
+          "vehicles_text": "Vehicles"
+        }
+      },
+      "interval": {
+        "title": "Query interval",
+        "description": "Polling interval in minutes.",
+        "data": {
+          "scan_interval": "Interval (minutes)"
+        }
+      },
+      "provider_settings": {
+        "title": "Provider settings",
+        "description": "Change the provider-specific settings."
+      }
+    },
+    "error": {
+      "invalid_configuration": "The provider settings are invalid.",
+      "no_vehicles": "Enter at least one vehicle.",
+      "unknown_provider": "Unknown provider."
+    },
+    "abort": {
+      "unknown_provider": "Unknown provider."
+    }
+  }
+}

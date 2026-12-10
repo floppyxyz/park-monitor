@@ -1,0 +1,13 @@
+{
+  "domain": "parking_payment_monitor",
+  "name": "Parking Payment Monitor",
+  "codeowners": ["@floppyxyz"],
+  "config_flow": true,
+  "documentation": "https://github.com/floppyxyz/park-monitor",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/floppyxyz/park-monitor/issues",
+  "loggers": ["custom_components.parking_payment_monitor"],
+  "requirements": [],
+  "version": "1.0.0"
+}
