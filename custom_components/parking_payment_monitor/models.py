@@ -97,9 +97,15 @@ class ProviderConfigField:
     password: bool = False
 
 
-@dataclass
+@dataclass(frozen=True)
 class VehicleConfig:
-    """A configured vehicle (name + license plate)."""
+    """A configured vehicle, backed by a config subentry."""
 
+    subentry_id: str
     name: str
     plate: str
+
+
+def plate_key(plate: str) -> str:
+    """Normalize a license plate so different spellings compare equal."""
+    return plate.upper().strip().replace(" ", "").replace("-", "")

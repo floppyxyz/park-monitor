@@ -12,9 +12,13 @@ MODE_ALL_PROVIDERS: Final = "all_providers"
 PROVIDER_ID: Final = "provider_id"  # stored in entry.data
 SCAN_INTERVAL_MIN: Final = "scan_interval"  # minutes, stored in entry.options
 VEHICLES: Final = "vehicles"  # stored in entry.options
+PROVIDERS: Final = "providers"  # stored in entry.options, list[str]
+SUBENTRY_TYPE_VEHICLE: Final = "vehicle"
 VEHICLE_NAME: Final = "name"
 VEHICLE_PLATE: Final = "plate"
 PROVIDER_SETTINGS: Final = "provider_settings"  # stored in entry.options
+# Providers that exist for tests/templates and are not offered to users.
+HIDDEN_PROVIDERS: Final = frozenset({"mock"})
 DEFAULT_SCAN_INTERVAL_MIN: Final = 30
 MIN_SCAN_INTERVAL_MIN: Final = 5
 MAX_SCAN_INTERVAL_MIN: Final = 1440

@@ -47,10 +47,6 @@ class ParkingProvider(ABC):
         """
         return []
 
-    def vehicle_fields(self) -> list[ProviderConfigField]:
-        """Additional per-vehicle configuration fields, if any."""
-        return []
-
     async def validate_configuration(self) -> bool:
         """Validate that the stored configuration works.
 

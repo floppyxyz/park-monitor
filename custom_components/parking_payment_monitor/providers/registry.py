@@ -14,10 +14,11 @@ from typing import TYPE_CHECKING
 
 from homeassistant.helpers.typing import ConfigType
 
+from ..const import HIDDEN_PROVIDERS
 from .base import ParkingProvider
 
 if TYPE_CHECKING:
-    from ..models import ProviderCapabilities
+    from ..models import ProviderCapabilities, ProviderConfigField
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +44,14 @@ class ProviderRegistry:
         return sorted(_REGISTRATIONS)
 
     @staticmethod
+    def selectable_providers() -> list[str]:
+        """Provider ids offered to users (excludes hidden ones)."""
+        return [
+            p for p in ProviderRegistry.available_providers()
+            if p not in HIDDEN_PROVIDERS
+        ]
+
+    @staticmethod
     async def create_provider(provider_id: str, config: ConfigType) -> ParkingProvider:
         """Instantiate a registered provider with its config."""
         try:
@@ -61,8 +70,10 @@ class ProviderRegistry:
         return provider
 
     @staticmethod
-    async def describe(provider_id: str) -> tuple[str, list, ProviderCapabilities, list]:
-        """Return (display_name, config_fields, capabilities, vehicle_fields).
+    async def describe(
+        provider_id: str,
+    ) -> tuple[str, list[ProviderConfigField], ProviderCapabilities]:
+        """Return (display_name, config_fields, capabilities).
 
         Used by the config flow before any instance exists. Raises
         ProviderNotFoundError for unknown ids.
@@ -74,7 +85,6 @@ class ProviderRegistry:
             provider.display_name,
             provider.config_fields(),
             provider.capabilities,
-            provider.vehicle_fields(),
         )
 
 

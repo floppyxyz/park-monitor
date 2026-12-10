@@ -1,8 +1,7 @@
 """Mock provider.
 
 Reference implementation proving the architecture is provider-agnostic:
-it demonstrates custom config fields (API key), custom vehicle fields
-and a fully configurable session response. It performs no network I/O
+it demonstrates custom config fields (API key), a fully configurable session response. It performs no network I/O
 and is used by the test suite and as a template for new providers.
 """
 
@@ -26,6 +25,7 @@ class MockProvider(ParkingProvider):
     # Class-level store so tests can inject results before the
     # registry creates the instance.
     sessions: dict[str, list[ParkingSession]] = {}
+    errors: dict[str, Exception] = {}
 
     @property
     def provider_id(self) -> str:
@@ -56,29 +56,31 @@ class MockProvider(ParkingProvider):
             )
         ]
 
-    def vehicle_fields(self) -> list[ProviderConfigField]:
-        return [
-            ProviderConfigField(
-                key="zone",
-                label="Zone",
-                description="Example of a per-vehicle setting.",
-                default="Z1",
-            )
-        ]
-
     async def validate_configuration(self) -> bool:
         return self.config.get("api_key", "") != "invalid"
 
     async def get_open_sessions(self, license_plate: str) -> list[ParkingSession]:
-        return MockProvider.sessions.get(license_plate.upper(), [])
+        plate = license_plate.upper()
+        if (err := MockProvider.errors.get(plate)) is not None:
+            raise err
+        return MockProvider.sessions.get(plate, [])
 
     @classmethod
     def set_sessions(cls, plate: str, sessions: list[ParkingSession]) -> None:
         cls.sessions[plate.upper()] = sessions
 
     @classmethod
+    def set_error(cls, plate: str, err: Exception | None) -> None:
+        """Make get_open_sessions raise `err` for a plate (None clears)."""
+        if err is None:
+            cls.errors.pop(plate.upper(), None)
+        else:
+            cls.errors[plate.upper()] = err
+
+    @classmethod
     def reset(cls) -> None:
         cls.sessions = {}
+        cls.errors = {}
 
     @classmethod
     def make_session(

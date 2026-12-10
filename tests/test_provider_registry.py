@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from custom_components.parking_payment_monitor.providers.mock import MockProvider
 from custom_components.parking_payment_monitor.providers.registry import (
     ProviderNotFoundError,
     ProviderRegistry,
@@ -47,11 +48,10 @@ async def test_unknown_provider_raises() -> None:
 
 @pytest.mark.asyncio
 async def test_describe_returns_config_fields() -> None:
-    display, fields, caps, vehicle_fields = await ProviderRegistry.describe("mock")
+    display, fields, caps = await ProviderRegistry.describe("mock")
     assert display == "Mock Parken"
     assert [f.key for f in fields] == ["api_key"]
     assert caps.supports_payment_deadline is True
-    assert [f.key for f in vehicle_fields] == ["zone"]
 
 
 @pytest.mark.asyncio
@@ -86,3 +86,17 @@ async def test_new_provider_registration() -> None:
         assert provider.provider_id == "demo"
     finally:
         del sys.modules["tests.demo_provider_module"]
+
+
+def test_selectable_providers_hide_mock() -> None:
+    assert "mock" not in ProviderRegistry.selectable_providers()
+    assert {"fair_parken", "wemolo"} <= set(ProviderRegistry.selectable_providers())
+
+
+async def test_mock_error_injection() -> None:
+    MockProvider.reset()
+    MockProvider.set_error("HH-AB123", RuntimeError("down"))
+    with pytest.raises(RuntimeError):
+        await MockProvider({}).get_open_sessions("hh-ab123")
+    MockProvider.reset()
+    assert await MockProvider({}).get_open_sessions("HH-AB123") == []
