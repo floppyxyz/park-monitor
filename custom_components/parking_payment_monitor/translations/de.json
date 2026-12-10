@@ -101,5 +101,38 @@
       "invalid_configuration": "Die Anbieter-Einstellungen sind ungültig.",
       "unknown_provider": "Unbekannter Anbieter."
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "provider_offen": {
+        "name": "{provider} offen"
+      },
+      "total_offen": {
+        "name": "Offen"
+      },
+      "hub_offen": {
+        "name": "Gesamt offen"
+      }
+    },
+    "sensor": {
+      "provider_anzahl": {
+        "name": "{provider} Anzahl"
+      },
+      "provider_betrag": {
+        "name": "{provider} Betrag"
+      },
+      "total_anzahl": {
+        "name": "Anzahl"
+      },
+      "total_betrag": {
+        "name": "Betrag"
+      },
+      "hub_anzahl": {
+        "name": "Gesamt Anzahl"
+      },
+      "hub_betrag": {
+        "name": "Gesamt Betrag"
+      }
+    }
   }
 }

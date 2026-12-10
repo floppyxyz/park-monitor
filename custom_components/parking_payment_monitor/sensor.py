@@ -1,251 +1,130 @@
-"""Sensor entities for the Parking Payment Monitor."""
+"""Sensors: open count and amount per pair, per vehicle and for the hub."""
 
 from __future__ import annotations
-
-import logging
-from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.helpers.device_registry import DeviceEntryType
-from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import aggregate_enabled, all_coordinators, get_coordinator
-from .const import (
-    DOMAIN,
-    ENTITY_SUFFIX_ANZAHL,
-    ENTITY_SUFFIX_BETRAG,
-    ENTITY_SUFFIX_GESAMT_ANZAHL,
-    ENTITY_SUFFIX_GESAMT_BETRAG,
-)
-from .coordinator import ParkingCoordinator
-
-_LOGGER = logging.getLogger(__name__)
-
-
-def _slugify(value: str) -> str:
-    return "".join(c if c.isalnum() else "_" for c in value.lower()).strip("_")
+from . import ParkingConfigEntry
+from .const import ENTITY_SUFFIX_ANZAHL, ENTITY_SUFFIX_BETRAG
+from .entity import HubTotalEntity, PairEntity, VehicleTotalEntity
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: ParkingConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up sensors for a config entry."""
-    coordinator = get_coordinator(hass, entry.entry_id)
-    assert coordinator is not None
-    entities: list[SensorEntity] = []
-    for vehicle in coordinator.vehicles:
-        entities.append(OpenSessionCountSensor(coordinator, vehicle.name, vehicle.plate))
-        entities.append(OpenAmountSensor(coordinator, vehicle.name, vehicle.plate))
-    entries = hass.config_entries.async_entries(DOMAIN)
-    if entries and entries[0].entry_id == entry.entry_id:
-        # Aggregates exist exactly once per installation; the first
-        # entry owns them and they read across all coordinators.
-        if aggregate_enabled(hass, entry.entry_id):
-            entities.append(AggregateCountSensor(hass, coordinator))
-            entities.append(AggregateAmountSensor(hass, coordinator))
-    async_add_entities(entities)
-
-
-
-
-def _device_info(coordinator: ParkingCoordinator) -> DeviceInfo:
-    return DeviceInfo(
-        identifiers={(DOMAIN, coordinator.provider.provider_id)},
-        name=coordinator.provider.display_name,
-        manufacturer=coordinator.provider.display_name,
-        entry_type=DeviceEntryType.SERVICE,
-    )
-
-
-class _VehicleSensorBase(CoordinatorEntity[ParkingCoordinator]):
-    """Common plumbing for per-vehicle sensors."""
-
-    _attr_has_entity_name = False
-
-    def __init__(
-        self, coordinator: ParkingCoordinator, vehicle_name: str, plate: str
-    ) -> None:
-        super().__init__(coordinator)
-        self._vehicle_name = vehicle_name
-        self._plate = plate
-        self._attr_device_info = _device_info(coordinator)
-
-    @property
-    def _result(self):
-        return self.coordinator.data.get(self._plate)
-
-    @property
-    def available(self) -> bool:
-        """Unavailable on coordinator failure or per-vehicle error."""
-        if not self.coordinator.last_update_success:
-            return False
-        result = self._result
-        return result is not None and result.error is None
-
-
-    @property
-    def unique_id(self) -> str:
-        return (
-            f"{self.coordinator.provider.provider_id}_{_slugify(self._plate)}"
-            f"_{self._suffix}"
+    """Set up sensors for the hub entry."""
+    runtime = entry.runtime_data
+    if runtime.aggregate:
+        async_add_entities(
+            [
+                HubCountSensor(runtime, entry, ENTITY_SUFFIX_ANZAHL),
+                HubAmountSensor(runtime, entry, ENTITY_SUFFIX_BETRAG),
+            ]
         )
-
-    @property
-    def name(self) -> str:
-        return (
-            f"Parking Payment Monitor {self.coordinator.provider.display_name} "
-            f"{self._vehicle_name} {self._name_suffix}"
+    for vehicle in runtime.coordinator.vehicles:
+        entities: list[SensorEntity] = []
+        for pid in runtime.providers:
+            entities.append(
+                PairCountSensor(runtime, entry, vehicle, pid, ENTITY_SUFFIX_ANZAHL)
+            )
+            entities.append(
+                PairAmountSensor(runtime, entry, vehicle, pid, ENTITY_SUFFIX_BETRAG)
+            )
+        entities.append(
+            VehicleCountSensor(runtime, entry, vehicle, ENTITY_SUFFIX_ANZAHL)
         )
+        entities.append(
+            VehicleAmountSensor(runtime, entry, vehicle, ENTITY_SUFFIX_BETRAG)
+        )
+        async_add_entities(entities, config_subentry_id=vehicle.subentry_id)
 
 
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        result = self._result
-        return dict(result.attributes) if result else {}
+# Mixins come first in the bases so their ``available`` overrides the
+# one of CoordinatorEntity; the entity classes come last.
 
 
-class OpenSessionCountSensor(_VehicleSensorBase, SensorEntity):
-    """Number of open parking sessions for a vehicle."""
-
-    _suffix = ENTITY_SUFFIX_ANZAHL
-    _name_suffix = "Anzahl"
+class _CountMixin:
     _attr_icon = "mdi:counter"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    @property
-    def native_value(self) -> int | None:
-        result = self._result
-        if result is None or result.error is not None:
-            return None
-        return result.open_count
 
-
-class OpenAmountSensor(_VehicleSensorBase, SensorEntity):
-    """Total open amount for a vehicle, if the provider reports amounts."""
-
-    _suffix = ENTITY_SUFFIX_BETRAG
-    _name_suffix = "Betrag"
+class _AmountMixin:
+    _attr_device_class = SensorDeviceClass.MONETARY
     # Monetary sensors must not use state_class 'measurement' in HA.
     _attr_state_class = None
 
-    @property
-    def native_value(self) -> float | None:
-        result = self._result
-        if result is None or result.error is not None:
-            return None
-        return result.open_amount
 
-    @property
-    def native_unit_of_measurement(self) -> str | None:
-        result = self._result
-        if result is None or result.error is not None:
-            return None
-        return result.currency
-
-    @property
-    def device_class(self) -> SensorDeviceClass:
-        return SensorDeviceClass.MONETARY
-
-
-
-class _AggregateSensorBase(CoordinatorEntity[ParkingCoordinator], SensorEntity):
-    """Common plumbing for cross-provider aggregate sensors.
-
-    The entity is attached to the owning entry's coordinator but also
-    listens to every other parking coordinator, so updates from any
-    provider re-render the aggregate state.
-    """
-
-    _attr_has_entity_name = False
-
-    def __init__(self, hass: HomeAssistant, coordinator: ParkingCoordinator) -> None:
-        super().__init__(coordinator)
-        self._hass = hass
-        self._attr_unique_id = f"{DOMAIN}_{self._suffix}"
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to all coordinator updates."""
-        await super().async_added_to_hass()
-        self._async_unsub_others = [
-            coord.async_add_listener(self._async_aggregate_changed)
-            for coord in all_coordinators(self.hass)
-            if coord is not self.coordinator
-        ]
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Unsubscribe extra listeners."""
-        for unsub in getattr(self, "_async_unsub_others", []):
-            unsub()
-
-    @callback
-    def _async_aggregate_changed(self) -> None:
-        """Re-render when another provider updated."""
-        self.async_write_ha_state()
-
-    @property
-    def name(self) -> str:
-        return f"Parking Payment Monitor {self._name_suffix}"
-
-    def _all_results(self):
-        results = []
-        for coord in all_coordinators(self._hass):
-            for result in (coord.data or {}).values():
-                if result.error is None:
-                    results.append(result)
-        return results
-
-    @property
-    def available(self) -> bool:
-        # Available as soon as any vehicle of any provider was queried
-        # successfully; aggregate entities live on the first entry.
-        return bool(self.coordinator.data)
-
-
-
-class AggregateCountSensor(_AggregateSensorBase):
-    """Total open sessions across all providers and vehicles."""
-
-    _suffix = ENTITY_SUFFIX_GESAMT_ANZAHL
-    _name_suffix = "Gesamt Anzahl"
-    _attr_icon = "mdi:counter"
-    _attr_state_class = SensorStateClass.MEASUREMENT
+class PairCountSensor(_CountMixin, PairEntity, SensorEntity):
+    """Open sessions at one provider for one vehicle."""
 
     @property
     def native_value(self) -> int | None:
-        return sum(r.open_count or 0 for r in self._all_results())
+        result = self._ok_result
+        return None if result is None else result.open_count
 
 
-class AggregateAmountSensor(_AggregateSensorBase):
-    """Total open amount across all providers and vehicles."""
-
-    _suffix = ENTITY_SUFFIX_GESAMT_BETRAG
-    _name_suffix = "Gesamt Betrag"
-    _attr_device_class = SensorDeviceClass.MONETARY
-    _attr_state_class = None
+class PairAmountSensor(_AmountMixin, PairEntity, SensorEntity):
+    """Open amount at one provider for one vehicle, if reported."""
 
     @property
     def native_value(self) -> float | None:
-        amounts = [
-            r.open_amount for r in self._all_results() if r.open_amount is not None
-        ]
-        if not amounts:
-            return None
-        return round(sum(amounts), 2)
+        result = self._ok_result
+        return None if result is None else result.open_amount
 
     @property
     def native_unit_of_measurement(self) -> str | None:
-        for result in self._all_results():
-            if result.currency:
-                return result.currency
-        return None
+        result = self._ok_result
+        return None if result is None else result.currency
+
+
+class _TotalCount(_CountMixin):
+    """Count total; unavailable when any part failed."""
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.last_update_success and self._total.count is not None
+
+    @property
+    def native_value(self) -> int | None:
+        return self._total.count
+
+
+class _TotalAmount(_AmountMixin):
+    """Amount total; unavailable when any part failed, unknown when an
+    open session has no reported amount."""
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.last_update_success and self._total.amount_available
+
+    @property
+    def native_value(self) -> float | None:
+        return self._total.amount
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        return self._total.currency
+
+
+class VehicleCountSensor(_TotalCount, VehicleTotalEntity, SensorEntity):
+    """Open sessions of one vehicle over all providers."""
+
+
+class VehicleAmountSensor(_TotalAmount, VehicleTotalEntity, SensorEntity):
+    """Open amount of one vehicle over all providers."""
+
+
+class HubCountSensor(_TotalCount, HubTotalEntity, SensorEntity):
+    """Open sessions over all vehicles and providers."""
+
+
+class HubAmountSensor(_TotalAmount, HubTotalEntity, SensorEntity):
+    """Open amount over all vehicles and providers."""

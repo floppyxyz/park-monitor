@@ -1,88 +1,74 @@
-"""Binary sensor entities for the Parking Payment Monitor."""
+"""Binary sensors: open parking per pair, per vehicle and for the hub."""
 
 from __future__ import annotations
-
-import logging
-from typing import Any
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import get_coordinator
-from .coordinator import ParkingCoordinator
-from .sensor import _slugify
-
-_LOGGER = logging.getLogger(__name__)
+from . import ParkingConfigEntry
+from .const import ENTITY_SUFFIX_OFFEN
+from .entity import HubTotalEntity, PairEntity, VehicleTotalEntity
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: ParkingConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up binary sensors for a config entry."""
-    coordinator = get_coordinator(hass, entry.entry_id)
-    assert coordinator is not None
-    async_add_entities(
-        OpenParkingBinarySensor(coordinator, vehicle.name, vehicle.plate)
-        for vehicle in coordinator.vehicles
-    )
+    """Set up binary sensors for the hub entry."""
+    runtime = entry.runtime_data
+    if runtime.aggregate:
+        async_add_entities([HubOpenBinarySensor(runtime, entry, ENTITY_SUFFIX_OFFEN)])
+    for vehicle in runtime.coordinator.vehicles:
+        entities: list[BinarySensorEntity] = [
+            PairOpenBinarySensor(runtime, entry, vehicle, pid, ENTITY_SUFFIX_OFFEN)
+            for pid in runtime.providers
+        ]
+        entities.append(
+            VehicleOpenBinarySensor(runtime, entry, vehicle, ENTITY_SUFFIX_OFFEN)
+        )
+        async_add_entities(entities, config_subentry_id=vehicle.subentry_id)
 
 
-class OpenParkingBinarySensor(
-    CoordinatorEntity[ParkingCoordinator], BinarySensorEntity
-):
-    """Indicates whether the vehicle has at least one open parking session."""
+class PairOpenBinarySensor(PairEntity, BinarySensorEntity):
+    """Open session at one provider for one vehicle."""
 
-    _attr_has_entity_name = False
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
-
-    def __init__(
-        self, coordinator: ParkingCoordinator, vehicle_name: str, plate: str
-    ) -> None:
-        super().__init__(coordinator)
-        self._vehicle_name = vehicle_name
-        self._plate = plate
-        self._attr_unique_id = (
-            f"{coordinator.provider.provider_id}_{_slugify(plate)}_offen"
-        )
-        self._attr_name = (
-            f"Parking Payment Monitor {coordinator.provider.display_name} "
-            f"{vehicle_name} Offen"
-        )
-        self._attr_device_info = {
-            "identifiers": {("parking_payment_monitor", coordinator.provider.provider_id)},
-            "name": coordinator.provider.display_name,
-        }
-
-    @property
-    def _result(self):
-        return self.coordinator.data.get(self._plate)
 
     @property
     def is_on(self) -> bool | None:
-        """on = open session, off = successful query without open
-        sessions, None = query not possible."""
-        result = self._result
-        if result is None or result.error is not None:
-            return None
-        return bool(result.open_count)
+        """on = open session, off = queried without open sessions."""
+        result = self._ok_result
+        return None if result is None else bool(result.open_count)
+
+
+class VehicleOpenBinarySensor(VehicleTotalEntity, BinarySensorEntity):
+    """Open session at any provider; unavailable if that is unknown."""
+
+    _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
 
     @property
     def available(self) -> bool:
-        """Unavailable on coordinator failure or per-vehicle error."""
-        if not self.coordinator.last_update_success:
-            return False
-        result = self._result
-        return result is not None and result.error is None
+        return self.coordinator.last_update_success and self._total.is_open is not None
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        result = self._result
-        return dict(result.attributes) if result else {}
+    def is_on(self) -> bool | None:
+        return self._total.is_open
+
+
+class HubOpenBinarySensor(HubTotalEntity, BinarySensorEntity):
+    """Open session for any vehicle; unavailable if that is unknown."""
+
+    _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.last_update_success and self._total.is_open is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        return self._total.is_open

@@ -6,12 +6,8 @@ from typing import Final
 
 DOMAIN: Final = "parking_payment_monitor"
 
-# Setup mode: one entry per provider, all vehicles on each provider.
-MODE_ALL_PROVIDERS: Final = "all_providers"
 # --- Config entry data / options keys -------------------------------------
-PROVIDER_ID: Final = "provider_id"  # stored in entry.data
 SCAN_INTERVAL_MIN: Final = "scan_interval"  # minutes, stored in entry.options
-VEHICLES: Final = "vehicles"  # stored in entry.options
 PROVIDERS: Final = "providers"  # stored in entry.options, list[str]
 SUBENTRY_TYPE_VEHICLE: Final = "vehicle"
 VEHICLE_NAME: Final = "name"

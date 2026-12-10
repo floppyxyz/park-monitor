@@ -71,3 +71,34 @@ def make_entry(
             for name, plate in vehicles
         ],
     )
+
+
+FAIR_PARKEN_SEARCH_URL = (
+    "https://pay.fairparken.com/api/AnprResults/AnprResultSearch"
+)
+
+
+@pytest.fixture
+def fair_parken_http(hass, monkeypatch):
+    """Route FAIR PARKEN HTTP calls through an AiohttpClientMocker.
+
+    The provider opens its own aiohttp session; the factory is patched
+    so every created provider uses a session of this mocker instead.
+    Defaults to an empty result (no open sessions).
+    """
+    from pytest_homeassistant_custom_component.test_util.aiohttp import (
+        AiohttpClientMocker,
+    )
+
+    from custom_components.parking_payment_monitor.providers import fair_parken
+
+    mocker = AiohttpClientMocker()
+    mocker.post(FAIR_PARKEN_SEARCH_URL, json=[])
+
+    async def create(config):
+        provider = fair_parken.FairParkenProvider(config)
+        provider._session = mocker.create_session(hass.loop)
+        return provider
+
+    monkeypatch.setattr(fair_parken, "async_create_provider", create)
+    return mocker

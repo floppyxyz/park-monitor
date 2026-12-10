@@ -1,66 +1,90 @@
-"""Tests for the platform entities (state transitions, aggregation)."""
+"""Tests for the platform entities: per pair, per vehicle total, hub."""
 
 from __future__ import annotations
 
-from homeassistant.config_entries import ConfigEntryState
-
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+import aiohttp
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from custom_components.parking_payment_monitor.const import (
+    AGGREGATE_SENSORS,
     DOMAIN,
-    PROVIDER_ID,
-    PROVIDER_SETTINGS,
-    SCAN_INTERVAL_MIN,
-    VEHICLES,
-    VEHICLE_NAME,
-    VEHICLE_PLATE,
 )
 from custom_components.parking_payment_monitor.providers.mock import MockProvider
 
-from conftest import make_entry
+from conftest import FAIR_PARKEN_SEARCH_URL, make_entry
+
+PAIR_OPEN = "binary_sensor.kombi_mock_parken_offen"
+PAIR_COUNT = "sensor.kombi_mock_parken_anzahl"
+PAIR_AMOUNT = "sensor.kombi_mock_parken_betrag"
+FAIR_OPEN = "binary_sensor.kombi_fair_parken_offen"
+TOTAL_OPEN = "binary_sensor.kombi_offen"
+TOTAL_COUNT = "sensor.kombi_anzahl"
+TOTAL_AMOUNT = "sensor.kombi_betrag"
+HUB_OPEN = "binary_sensor.parking_payment_monitor_gesamt_offen"
+HUB_COUNT = "sensor.parking_payment_monitor_gesamt_anzahl"
+HUB_AMOUNT = "sensor.parking_payment_monitor_gesamt_betrag"
 
 
-BINARY = "binary_sensor.parking_payment_monitor_mock_parken_kombi_offen"
-COUNT = "sensor.parking_payment_monitor_mock_parken_kombi_anzahl"
-AMOUNT = "sensor.parking_payment_monitor_mock_parken_kombi_betrag"
-AGG_COUNT = "sensor.parking_payment_monitor_gesamt_anzahl"
-AGG_AMOUNT = "sensor.parking_payment_monitor_gesamt_betrag"
+def sub_id(entry, title: str) -> str:
+    return next(s.subentry_id for s in entry.subentries.values() if s.title == title)
 
 
-async def _reload(hass):
-    await hass.async_block_till_done()
-
-
-async def test_setup_entities(hass) -> None:
-    MockProvider.reset()
-    entry = make_entry()
+async def setup(hass, entry) -> None:
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    state = hass.states.get(BINARY)
-    assert state is not None
-    assert state.state == "off"
-    assert hass.states.get(COUNT).state == "0"
-    # mock provider reports no amount for empty list
-    assert hass.states.get(AMOUNT is None or AMOUNT).state == "unknown"
 
-
-async def test_entities_track_open_session(hass) -> None:
-    MockProvider.reset()
-    entry = make_entry()
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    assert hass.states.get(AMOUNT).state == "unknown"
-
-    session = MockProvider.make_session("HH-AB123", amount_due=12.5)
-    MockProvider.set_sessions("HH-AB123", [session])
-
-    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
-    await coordinator.async_refresh()
+async def refresh(hass, entry) -> None:
+    await entry.runtime_data.coordinator.async_refresh()
     await hass.async_block_till_done()
 
-    binary = hass.states.get(BINARY)
+
+def fair_parken_fails(mocker) -> None:
+    mocker.clear_requests()
+    mocker.post(FAIR_PARKEN_SEARCH_URL, exc=aiohttp.ClientError("connection refused"))
+
+
+async def test_vehicle_device_and_entity_ids(hass) -> None:
+    entry = make_entry()
+    await setup(hass, entry)
+    assert hass.states.get(PAIR_OPEN).state == "off"
+    assert hass.states.get(PAIR_COUNT).state == "0"
+    # mock reports no amount without open sessions
+    assert hass.states.get(PAIR_AMOUNT).state == "unknown"
+    assert hass.states.get(TOTAL_OPEN).state == "off"
+    assert hass.states.get(TOTAL_COUNT).state == "0"
+    assert hass.states.get(TOTAL_AMOUNT).state == "0"
+    assert hass.states.get(HUB_OPEN).state == "off"
+    assert hass.states.get(HUB_COUNT).state == "0"
+
+    sid = sub_id(entry, "Kombi")
+    dev_reg = dr.async_get(hass)
+    dev = dev_reg.async_get_device({(DOMAIN, sid)})
+    assert dev.name == "Kombi" and dev.model == "HH-AB123"
+    assert sid in dev.config_entries_subentries[entry.entry_id]
+    hub = dev_reg.async_get_device({(DOMAIN, entry.entry_id)})
+    assert hub.name == "Parking Payment Monitor"
+
+    ent_reg = er.async_get(hass)
+    assert ent_reg.async_get(PAIR_OPEN).unique_id == f"{sid}_mock_offen"
+    assert ent_reg.async_get(TOTAL_COUNT).unique_id == f"{sid}_anzahl"
+    assert ent_reg.async_get(HUB_AMOUNT).unique_id == "gesamt_betrag"
+    assert ent_reg.async_get(PAIR_OPEN).device_id == dev.id
+    assert ent_reg.async_get(HUB_OPEN).device_id == hub.id
+
+
+async def test_pair_entities_track_open_session(hass) -> None:
+    entry = make_entry()
+    await setup(hass, entry)
+    MockProvider.set_sessions(
+        "HH-AB123", [MockProvider.make_session("HH-AB123", amount_due=12.5)]
+    )
+    await refresh(hass, entry)
+
+    binary = hass.states.get(PAIR_OPEN)
     assert binary.state == "on"
     attrs = binary.attributes
     assert attrs["license_plate"] == "HH-AB123"
@@ -72,87 +96,175 @@ async def test_entities_track_open_session(hass) -> None:
     assert "payment_deadline" in attrs
     assert "last_success" in attrs
 
-    assert hass.states.get(COUNT).state == "1"
-    amount_state = hass.states.get(AMOUNT)
-    assert amount_state.state == "12.5"
-    assert amount_state.attributes["unit_of_measurement"] == "EUR"
+    assert hass.states.get(PAIR_COUNT).state == "1"
+    amount = hass.states.get(PAIR_AMOUNT)
+    assert amount.state == "12.5"
+    assert amount.attributes["unit_of_measurement"] == "EUR"
+
+    total = hass.states.get(TOTAL_OPEN)
+    assert total.state == "on"
+    assert total.attributes["failed_providers"] == []
+    assert total.attributes["license_plate"] == "HH-AB123"
+    assert hass.states.get(TOTAL_COUNT).state == "1"
+    total_amount = hass.states.get(TOTAL_AMOUNT)
+    assert total_amount.state == "12.5"
+    assert total_amount.attributes["unit_of_measurement"] == "EUR"
 
 
-async def test_entities_unavailable_on_error(hass) -> None:
-    """Provider failure -> unavailable, not 'no open parking'."""
-
-    class Failing(MockProvider):
-        async def get_open_sessions(self, license_plate: str):
-            raise RuntimeError("api down")
-
-    MockProvider.reset()
+async def test_entities_unavailable_when_all_pairs_fail(hass) -> None:
+    """Coordinator failure -> unavailable, never 'no open parking'."""
     entry = make_entry()
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
+    await setup(hass, entry)
+    MockProvider.set_error("HH-AB123", RuntimeError("api down"))
+    await refresh(hass, entry)
+
+    for entity_id in (
+        PAIR_OPEN, PAIR_COUNT, PAIR_AMOUNT,
+        TOTAL_OPEN, TOTAL_COUNT, TOTAL_AMOUNT,
+        HUB_OPEN, HUB_COUNT, HUB_AMOUNT,
+    ):
+        assert hass.states.get(entity_id).state == "unavailable", entity_id
+
+
+async def test_pair_unavailable_on_pair_error(hass) -> None:
+    """One failing vehicle makes only its own pair entities unavailable."""
+    entry = make_entry(vehicles=[("Kombi", "HH-AB123"), ("Cabrio", "B-KL567")])
+    await setup(hass, entry)
+    MockProvider.set_error("HH-AB123", RuntimeError("api down"))
+    await refresh(hass, entry)
+
+    assert hass.states.get(PAIR_OPEN).state == "unavailable"
+    assert hass.states.get(PAIR_COUNT).state == "unavailable"
+    assert hass.states.get(PAIR_AMOUNT).state == "unavailable"
+    assert hass.states.get("binary_sensor.cabrio_mock_parken_offen").state == "off"
+    assert hass.states.get("binary_sensor.cabrio_offen").state == "off"
+    # Hub: nothing open but one pair failed -> unknown -> unavailable
+    hub = hass.states.get(HUB_OPEN)
+    assert hub.state == "unavailable"
+    assert hass.states.get(HUB_COUNT).state == "unavailable"
+
+
+async def test_vehicle_total_open_wins_over_error(hass, fair_parken_http) -> None:
+    entry = make_entry(providers=["mock", "fair_parken"])
+    await setup(hass, entry)
+    MockProvider.set_sessions(
+        "HH-AB123", [MockProvider.make_session("HH-AB123", amount_due=4.0)]
+    )
+    fair_parken_fails(fair_parken_http)
+    await refresh(hass, entry)
+
+    total = hass.states.get(TOTAL_OPEN)
+    assert total.state == "on"
+    assert total.attributes["failed_providers"] == ["FAIR PARKEN"]
+    assert hass.states.get(TOTAL_COUNT).state == "unavailable"
+    assert hass.states.get(TOTAL_AMOUNT).state == "unavailable"
+    assert hass.states.get(FAIR_OPEN).state == "unavailable"
+    assert hass.states.get(PAIR_OPEN).state == "on"
+    hub = hass.states.get(HUB_OPEN)
+    assert hub.state == "on"
+    assert hub.attributes["failed"] == ["Kombi / FAIR PARKEN"]
+
+
+async def test_vehicle_total_unavailable_when_nothing_open_and_error(
+    hass, fair_parken_http
+) -> None:
+    entry = make_entry(providers=["mock", "fair_parken"])
+    await setup(hass, entry)
+    fair_parken_fails(fair_parken_http)
+    await refresh(hass, entry)
+
+    assert hass.states.get(PAIR_OPEN).state == "off"
+    assert hass.states.get(TOTAL_OPEN).state == "unavailable"
+    assert hass.states.get(TOTAL_COUNT).state == "unavailable"
+    assert hass.states.get(TOTAL_AMOUNT).state == "unavailable"
+
+
+async def test_vehicle_total_amount_unknown_when_open_amount_unknown(hass) -> None:
+    entry = make_entry()
+    await setup(hass, entry)
+    MockProvider.set_sessions(
+        "HH-AB123", [MockProvider.make_session("HH-AB123", amount_due=None)]
+    )
+    await refresh(hass, entry)
+
+    assert hass.states.get(TOTAL_OPEN).state == "on"
+    assert hass.states.get(TOTAL_COUNT).state == "1"
+    assert hass.states.get(TOTAL_AMOUNT).state == "unknown"
+
+
+async def test_reconfigure_plate_keeps_unique_ids(hass) -> None:
+    entry = make_entry()
+    await setup(hass, entry)
+    ent_reg = er.async_get(hass)
+    before = ent_reg.async_get(PAIR_OPEN).unique_id
+    sid = sub_id(entry, "Kombi")
+
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "vehicle"),
+        context={"source": "reconfigure", "subentry_id": sid},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"name": "Kombi", "plate": "HH-ZZ1"}
+    )
+    assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
 
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    provider = Failing({})
-    runtime["provider"] = provider
-    runtime["coordinator"].provider = provider
-
-    # Coordinator raises UpdateFailed -> entities unavailable via the
-    # coordinator's last_exception path.
-    try:
-        await runtime["coordinator"].async_refresh()
-    except Exception:  # UpdateFailed
-        pass
-    await hass.async_block_till_done()
-
-    assert hass.states.get(BINARY).state == "unavailable"
-    assert hass.states.get(COUNT).state == "unavailable"
+    assert ent_reg.async_get(PAIR_OPEN).unique_id == before
+    assert hass.states.get(PAIR_OPEN).attributes["license_plate"] == "HH-ZZ1"
+    dev = dr.async_get(hass).async_get_device({(DOMAIN, sid)})
+    assert dev.model == "HH-ZZ1"
 
 
-async def test_aggregate_sensors_across_providers(hass) -> None:
-    """Two entries (providers) aggregate into shared sensors."""
-    MockProvider.reset()
-    entry_a = make_entry(plate="HH-AB123", name="Kombi")
-    entry_a.add_to_hass(hass)
-    entry_b = make_entry(plate="B-KL567", name="Cabrio")
-    entry_b.add_to_hass(hass)
-
-    for entry in (entry_a, entry_b):
-        if entry.state is not ConfigEntryState.LOADED:
-            assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
+async def test_hub_aggregates_and_toggle(hass) -> None:
+    entry = make_entry(vehicles=[("Kombi", "HH-AB123"), ("Cabrio", "B-KL567")])
+    await setup(hass, entry)
     MockProvider.set_sessions(
         "HH-AB123", [MockProvider.make_session("HH-AB123", "a1", amount_due=5.0)]
     )
     MockProvider.set_sessions(
         "B-KL567", [MockProvider.make_session("B-KL567", "b1", amount_due=7.5)]
     )
+    await refresh(hass, entry)
 
-    for entry in (entry_a, entry_b):
-        await hass.data[DOMAIN][entry.entry_id]["coordinator"].async_refresh()
-    await hass.async_block_till_done()
-
-    assert hass.states.get(AGG_COUNT).state == "2"
-    amount = hass.states.get(AGG_AMOUNT)
+    assert hass.states.get(HUB_OPEN).state == "on"
+    assert hass.states.get(HUB_OPEN).attributes["failed"] == []
+    assert hass.states.get(HUB_COUNT).state == "2"
+    amount = hass.states.get(HUB_AMOUNT)
     assert amount.state == "12.5"
     assert amount.attributes["unit_of_measurement"] == "EUR"
 
-
-async def test_manual_refresh_service(hass) -> None:
-    """The standard homeassistant.update_entity service works."""
-    MockProvider.reset()
-    entry = make_entry()
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, AGGREGATE_SENSORS: False}
+    )
     await hass.async_block_till_done()
 
+    ent_reg = er.async_get(hass)
+    for entity_id in (HUB_OPEN, HUB_COUNT, HUB_AMOUNT):
+        assert hass.states.get(entity_id) is None
+        assert ent_reg.async_get(entity_id) is None
+    assert hass.states.get(TOTAL_OPEN).state == "on"
+
+
+async def test_manual_refresh_service(hass) -> None:
+    """The standard homeassistant.update_entity service refreshes."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    entry = make_entry()
+    await setup(hass, entry)
     MockProvider.set_sessions(
         "HH-AB123", [MockProvider.make_session("HH-AB123", amount_due=3.0)]
     )
-    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
-    # Manual refresh: same code path the standard
-    # homeassistant.update_entity service triggers per entity.
-    await coordinator.async_refresh()
+    await hass.services.async_call(
+        "homeassistant", "update_entity", {"entity_id": PAIR_OPEN}, blocking=True
+    )
     await hass.async_block_till_done()
-    await hass.async_block_till_done()
-    assert hass.states.get(BINARY).state == "on"
+    assert hass.states.get(PAIR_OPEN).state == "on"
+    assert hass.states.get(TOTAL_OPEN).state == "on"
+
+
+async def test_totals_unavailable_without_usable_provider(hass, caplog) -> None:
+    """Nothing queried must never read as 'nothing open'."""
+    entry = make_entry(providers=["does_not_exist"])
+    await setup(hass, entry)
+
+    for entity_id in (TOTAL_OPEN, TOTAL_COUNT, TOTAL_AMOUNT, HUB_OPEN, HUB_COUNT):
+        assert hass.states.get(entity_id).state == "unavailable", entity_id
