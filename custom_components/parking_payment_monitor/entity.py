@@ -11,6 +11,7 @@ plate, so renaming a vehicle or correcting its plate keeps the entities.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -54,7 +55,7 @@ def aggregate_enabled(entry: ConfigEntry) -> bool:
 
 def expected_unique_ids(entry: ConfigEntry) -> set[str]:
     """All unique ids the current configuration should provide."""
-    providers = list(entry.options.get(PROVIDERS, []))
+    providers = enabled_provider_ids(entry)
     expected: set[str] = set()
     for vehicle in vehicles_from_entry(entry):
         for suffix in SUFFIXES:
@@ -96,14 +97,22 @@ def _missing(vehicle: VehicleConfig, provider_id: str) -> CoordinatorResult:
     )
 
 
+def enabled_provider_ids(entry: ConfigEntry) -> list[str]:
+    """Provider ids enabled in the options, including ones that could not
+    be created (those were never queried and count as failed)."""
+    return list(entry.options.get(PROVIDERS, []))
+
+
 def _pair_results(
-    coordinator: ParkingCoordinator, vehicle: VehicleConfig
+    coordinator: ParkingCoordinator,
+    vehicle: VehicleConfig,
+    provider_ids: Sequence[str],
 ) -> list[CoordinatorResult]:
     """One result per enabled provider; a missing pair counts as failed."""
     data = coordinator.data or {}
     return [
         data.get((vehicle.subentry_id, pid)) or _missing(vehicle, pid)
-        for pid in coordinator.providers
+        for pid in provider_ids
     ]
 
 
@@ -120,22 +129,28 @@ def _not_queried() -> Total:
     )
 
 
-def vehicle_total(coordinator: ParkingCoordinator, vehicle: VehicleConfig) -> Total:
-    """Fail-safe total over all providers of one vehicle."""
-    if not coordinator.providers:
+def vehicle_total(
+    coordinator: ParkingCoordinator,
+    vehicle: VehicleConfig,
+    provider_ids: Sequence[str],
+) -> Total:
+    """Fail-safe total over all enabled providers of one vehicle."""
+    if not provider_ids:
         return _not_queried()
     return compute_total(
-        _pair_results(coordinator, vehicle),
+        _pair_results(coordinator, vehicle, provider_ids),
         label=lambda r: _display_name(coordinator, r.provider_id),
     )
 
 
-def hub_total(coordinator: ParkingCoordinator) -> Total:
-    """Fail-safe total over every vehicle and provider."""
-    if coordinator.vehicles and not coordinator.providers:
+def hub_total(coordinator: ParkingCoordinator, provider_ids: Sequence[str]) -> Total:
+    """Fail-safe total over every vehicle and enabled provider."""
+    if coordinator.vehicles and not provider_ids:
         return _not_queried()
     results = [
-        r for vehicle in coordinator.vehicles for r in _pair_results(coordinator, vehicle)
+        r
+        for vehicle in coordinator.vehicles
+        for r in _pair_results(coordinator, vehicle, provider_ids)
     ]
     return compute_total(
         results,
@@ -213,11 +228,12 @@ class VehicleTotalEntity(ParkingEntity):
             runtime, unique_id(vehicle.subentry_id, None, suffix), f"total_{suffix}"
         )
         self._vehicle = vehicle
+        self._provider_ids = enabled_provider_ids(entry)
         self._attr_device_info = vehicle_device_info(entry, vehicle)
 
     @property
     def _total(self) -> Total:
-        return vehicle_total(self.coordinator, self._vehicle)
+        return vehicle_total(self.coordinator, self._vehicle, self._provider_ids)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -235,10 +251,11 @@ class HubTotalEntity(ParkingEntity):
             runtime, unique_id(None, None, HUB_PREFIX + suffix), f"hub_{suffix}"
         )
         self._attr_device_info = hub_device_info(entry)
+        self._provider_ids = enabled_provider_ids(entry)
 
     @property
     def _total(self) -> Total:
-        return hub_total(self.coordinator)
+        return hub_total(self.coordinator, self._provider_ids)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

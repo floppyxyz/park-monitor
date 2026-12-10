@@ -268,3 +268,31 @@ async def test_totals_unavailable_without_usable_provider(hass, caplog) -> None:
 
     for entity_id in (TOTAL_OPEN, TOTAL_COUNT, TOTAL_AMOUNT, HUB_OPEN, HUB_COUNT):
         assert hass.states.get(entity_id).state == "unavailable", entity_id
+
+
+async def test_unknown_provider_counts_as_failed_in_totals(hass) -> None:
+    """An enabled provider that cannot be created was never queried."""
+    entry = make_entry(providers=["mock", "does_not_exist"])
+    await setup(hass, entry)
+
+    assert hass.states.get(PAIR_OPEN).state == "off"
+    total = hass.states.get(TOTAL_OPEN)
+    assert total.state == "unavailable"
+    assert hass.states.get(TOTAL_COUNT).state == "unavailable"
+    assert hass.states.get(TOTAL_AMOUNT).state == "unavailable"
+    assert hass.states.get(HUB_OPEN).state == "unavailable"
+    assert hass.states.get(HUB_COUNT).state == "unavailable"
+
+    # Open wins; the failed part is named (attributes are only exposed
+    # while the entity is available).
+    MockProvider.set_sessions(
+        "HH-AB123", [MockProvider.make_session("HH-AB123", amount_due=2.0)]
+    )
+    await refresh(hass, entry)
+    total = hass.states.get(TOTAL_OPEN)
+    assert total.state == "on"
+    assert total.attributes["failed_providers"] == ["does_not_exist"]
+    hub = hass.states.get(HUB_OPEN)
+    assert hub.state == "on"
+    assert hub.attributes["failed"] == ["Kombi / does_not_exist"]
+    assert hass.states.get(TOTAL_COUNT).state == "unavailable"
