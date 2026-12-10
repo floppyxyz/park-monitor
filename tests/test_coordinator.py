@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from pytest_homeassistant_custom_component.common import async_capture_events
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+)
 
 from custom_components.parking_payment_monitor.const import (
     EVENT_OPEN_SESSION_DETECTED,
@@ -16,7 +20,7 @@ from custom_components.parking_payment_monitor.coordinator import (
     ParkingCoordinator,
     VehicleConfig,
     scan_interval_from_options,
-    vehicles_from_options,
+    vehicles_from_entry,
 )
 from custom_components.parking_payment_monitor.models import SessionStatus
 from custom_components.parking_payment_monitor.providers.mock import MockProvider
@@ -25,10 +29,15 @@ from custom_components.parking_payment_monitor.providers.mock import MockProvide
 @pytest.fixture
 def coordinator(hass):
     MockProvider.reset()
-    provider = MockProvider({"api_key": "k"})
     return ParkingCoordinator(
-        hass, provider, [VehicleConfig("Kombi", "HH-AB123")], 30
+        hass,
+        {"mock": MockProvider({"api_key": "k"})},
+        [VehicleConfig("sub1", "Kombi", "HH-AB123")],
+        30,
     )
+
+
+K = ("sub1", "mock")
 
 
 async def _refresh(coord):
@@ -37,9 +46,9 @@ async def _refresh(coord):
 
 async def test_no_open_sessions(coordinator) -> None:
     result = await coordinator._async_update_data()
-    assert result["HH-AB123"].open_count == 0
-    assert result["HH-AB123"].open_amount is None
-    assert result["HH-AB123"].error is None
+    assert result[K].open_count == 0
+    assert result[K].open_amount is None
+    assert result[K].error is None
 
 
 async def test_open_session_events(coordinator, hass) -> None:
@@ -86,7 +95,7 @@ async def test_error_never_looks_like_no_open_sessions(coordinator, hass) -> Non
         async def get_open_sessions(self, license_plate: str):
             raise RuntimeError("boom")
 
-    coordinator.provider = Failing({"api_key": "k"})
+    coordinator.providers = {"mock": Failing({"api_key": "k"})}
     # Single vehicle failing -> whole cycle failed (UpdateFailed),
     # with an error event fired for diagnostics.
     with pytest.raises(UpdateFailed):
@@ -102,16 +111,16 @@ async def test_error_never_looks_like_no_open_sessions(coordinator, hass) -> Non
                 return [MockProvider.make_session("OK-1")]
             raise RuntimeError("boom")
 
-    coordinator.provider = Partial({"api_key": "k"})
+    coordinator.providers = {"mock": Partial({"api_key": "k"})}
     coordinator.vehicles = [
-        VehicleConfig("Kombi", "HH-AB123"),
-        VehicleConfig("Cabrio", "OK-1"),
+        VehicleConfig("sub1", "Kombi", "HH-AB123"),
+        VehicleConfig("sub2", "Cabrio", "OK-1"),
     ]
     result = await coordinator._async_update_data()
-    assert result["HH-AB123"].error == "boom"
-    assert result["HH-AB123"].open_count is None
-    assert result["OK-1"].open_count == 1
-    assert result["OK-1"].error is None
+    assert result[K].error == "boom"
+    assert result[K].open_count is None
+    assert result[("sub2", "mock")].open_count == 1
+    assert result[("sub2", "mock")].error is None
 
 
 async def test_partial_failure_isolation(hass) -> None:
@@ -124,18 +133,20 @@ async def test_partial_failure_isolation(hass) -> None:
                 raise RuntimeError("nope")
             return [MockProvider.make_session(license_plate)]
 
-    provider = Partial({})
     coord = ParkingCoordinator(
         hass,
-        provider,
-        [VehicleConfig("Kombi", "HH-AB123"), VehicleConfig("Kaputt", "BROKEN")],
+        {"mock": Partial({})},
+        [
+            VehicleConfig("sub1", "Kombi", "HH-AB123"),
+            VehicleConfig("sub2", "Kaputt", "BROKEN"),
+        ],
         30,
     )
     result = await coord._async_update_data()
-    assert result["HH-AB123"].open_count == 1
-    assert result["HH-AB123"].error is None
-    assert result["BROKEN"].open_count is None
-    assert result["BROKEN"].error == "nope"
+    assert result[K].open_count == 1
+    assert result[K].error is None
+    assert result[("sub2", "mock")].open_count is None
+    assert result[("sub2", "mock")].error == "nope"
 
 
 async def test_all_failed_raises_update_failed(hass) -> None:
@@ -146,7 +157,7 @@ async def test_all_failed_raises_update_failed(hass) -> None:
             raise RuntimeError("down")
 
     coord = ParkingCoordinator(
-        hass, Failing({}), [VehicleConfig("Kombi", "HH-AB123")], 30
+        hass, {"mock": Failing({})}, [VehicleConfig("sub1", "Kombi", "HH-AB123")], 30
     )
     with pytest.raises(UpdateFailed):
         await coord._async_update_data()
@@ -164,19 +175,18 @@ async def test_multiple_vehicles_and_amounts(hass) -> None:
             MockProvider.make_session("BB-2", "s3", amount_due=3.5),
         ],
     )
-    provider = MockProvider({})
     coord = ParkingCoordinator(
         hass,
-        provider,
-        [VehicleConfig("Kombi", "AA-1"), VehicleConfig("Cabrio", "BB-2")],
+        {"mock": MockProvider({})},
+        [VehicleConfig("s1", "Kombi", "AA-1"), VehicleConfig("s2", "Cabrio", "BB-2")],
         30,
     )
     result = await coord._async_update_data()
-    assert result["AA-1"].open_count == 1
-    assert result["AA-1"].open_amount == 10.0
-    assert result["BB-2"].open_count == 2
-    assert result["BB-2"].open_amount == 6.0
-    assert result["BB-2"].currency == "EUR"
+    assert result[("s1", "mock")].open_count == 1
+    assert result[("s1", "mock")].open_amount == 10.0
+    assert result[("s2", "mock")].open_count == 2
+    assert result[("s2", "mock")].open_amount == 6.0
+    assert result[("s2", "mock")].currency == "EUR"
 
 
 async def test_deadline_approaching_event(coordinator, hass) -> None:
@@ -208,26 +218,157 @@ async def test_paid_status_not_open(coordinator) -> None:
         [MockProvider.make_session("HH-AB123", status=SessionStatus.PAID)],
     )
     result = await coordinator._async_update_data()
-    assert result["HH-AB123"].open_count == 0
+    assert result[K].open_count == 0
 
 
 async def test_coordinator_interval_mapping(hass) -> None:
     """The configured interval maps to the coordinator update interval."""
     from datetime import timedelta
 
-    coord = ParkingCoordinator(hass, MockProvider({}), [], 45)
+    coord = ParkingCoordinator(hass, {"mock": MockProvider({})}, [], 45)
     assert coord.update_interval == timedelta(minutes=45)
     # options flow changes trigger a full entry reload, so a new
     # coordinator is created with the new interval.
-    coord2 = ParkingCoordinator(hass, MockProvider({}), [])
+    coord2 = ParkingCoordinator(hass, {"mock": MockProvider({})}, [])
     assert coord2.update_interval == timedelta(minutes=30)
 
 
-def test_vehicles_from_options() -> None:
-    vehicles = vehicles_from_options(
-        {"vehicles": [{"name": "Kombi", "plate": "HH-1"}, {"plate": "B-2"}]}
+def test_vehicles_from_entry() -> None:
+    from homeassistant.config_entries import ConfigSubentryData
+
+    entry = MockConfigEntry(
+        domain="parking_payment_monitor",
+        subentries_data=[
+            ConfigSubentryData(
+                data={"name": " Kombi ", "plate": "HH-1"},
+                subentry_type="vehicle",
+                title="Kombi",
+                unique_id=None,
+                subentry_id="a",
+            ),
+            ConfigSubentryData(
+                data={"name": "", "plate": "B-2"},
+                subentry_type="vehicle",
+                title="x",
+                unique_id=None,
+                subentry_id="b",
+            ),
+            ConfigSubentryData(
+                data={"name": "NoPlate"},
+                subentry_type="vehicle",
+                title="y",
+                unique_id=None,
+                subentry_id="c",
+            ),
+            ConfigSubentryData(
+                data={"name": "Other", "plate": "X-9"},
+                subentry_type="other",
+                title="z",
+                unique_id=None,
+                subentry_id="d",
+            ),
+        ],
     )
-    assert [(v.name, v.plate) for v in vehicles] == [("Kombi", "HH-1"), ("B-2", "B-2")]
+    vehicles = vehicles_from_entry(entry)
+    assert [(v.subentry_id, v.name, v.plate) for v in vehicles] == [
+        ("a", "Kombi", "HH-1"),
+        ("b", "B-2", "B-2"),
+    ]
+
+
+async def test_no_vehicles_is_not_a_failure(hass) -> None:
+    coord = ParkingCoordinator(hass, {"mock": MockProvider({})}, [], 30)
+    assert await coord._async_update_data() == {}
+
+
+async def test_no_providers_is_not_a_failure(hass) -> None:
+    coord = ParkingCoordinator(
+        hass, {}, [VehicleConfig("s1", "Kombi", "HH-AB123")], 30
+    )
+    assert await coord._async_update_data() == {}
+
+
+async def test_auth_error_is_isolated_per_pair(hass) -> None:
+    MockProvider.reset()
+    MockProvider.set_error("HH-AB123", ConfigEntryAuthFailed("bad"))
+    coord = ParkingCoordinator(
+        hass,
+        {"mock": MockProvider({})},
+        [
+            VehicleConfig("s1", "Kombi", "HH-AB123"),
+            VehicleConfig("s2", "Cabrio", "B-KL567"),
+        ],
+        30,
+    )
+    result = await coord._async_update_data()
+    assert result[("s1", "mock")].error is not None
+    assert result[("s1", "mock")].open_count is None
+    assert result[("s2", "mock")].open_count == 0
+
+
+async def test_all_pairs_failing_raises(hass) -> None:
+    from homeassistant.helpers.update_coordinator import UpdateFailed
+
+    MockProvider.reset()
+    MockProvider.set_error("HH-AB123", RuntimeError("x"))
+    MockProvider.set_error("B-KL567", ConfigEntryAuthFailed("y"))
+    coord = ParkingCoordinator(
+        hass,
+        {"mock": MockProvider({})},
+        [
+            VehicleConfig("s1", "Kombi", "HH-AB123"),
+            VehicleConfig("s2", "Cabrio", "B-KL567"),
+        ],
+        30,
+    )
+    with pytest.raises(UpdateFailed):
+        await coord._async_update_data()
+
+
+async def test_multiple_providers_per_vehicle(hass) -> None:
+    MockProvider.reset()
+    MockProvider.set_sessions("HH-AB123", [MockProvider.make_session("HH-AB123")])
+    coord = ParkingCoordinator(
+        hass,
+        {"mock": MockProvider({}), "mock2": MockProvider({})},
+        [VehicleConfig("s1", "Kombi", "HH-AB123")],
+        30,
+    )
+    result = await coord._async_update_data()
+    assert set(result) == {("s1", "mock"), ("s1", "mock2")}
+    for key, res in result.items():
+        assert res.subentry_id == "s1"
+        assert res.provider_id == key[1]
+    coord.data = result
+    assert [r.provider_id for r in coord.results_for_vehicle("s1")] == [
+        "mock",
+        "mock2",
+    ]
+    assert coord.results_for_vehicle("nope") == []
+    assert len(coord.all_results()) == 2
+
+
+async def test_all_results_without_data(hass) -> None:
+    coord = ParkingCoordinator(hass, {"mock": MockProvider({})}, [], 30)
+    assert coord.all_results() == []
+
+
+async def test_plate_change_no_paid_event(hass) -> None:
+    MockProvider.reset()
+    paid_events = async_capture_events(hass, EVENT_SESSION_PAID)
+    coord = ParkingCoordinator(
+        hass,
+        {"mock": MockProvider({})},
+        [VehicleConfig("s1", "Kombi", "HH-AB123")],
+        30,
+    )
+    MockProvider.set_sessions("HH-AB123", [MockProvider.make_session("HH-AB123")])
+    await coord._async_update_data()
+
+    coord.vehicles = [VehicleConfig("s1", "Kombi", "HH-ZZ1")]
+    MockProvider.set_sessions("HH-ZZ1", [MockProvider.make_session("HH-ZZ1")])
+    await coord._async_update_data()
+    assert paid_events == []
 
 
 def test_scan_interval_defaults() -> None:

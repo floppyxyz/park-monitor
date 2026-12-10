@@ -8,7 +8,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from .const import AGGREGATE_SENSORS, PROVIDER_ID, PROVIDER_SETTINGS
-from .coordinator import ParkingCoordinator, scan_interval_from_options, vehicles_from_options
+from .coordinator import ParkingCoordinator, scan_interval_from_options, vehicles_from_entry
 from .providers.registry import ProviderNotFoundError, ProviderRegistry
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = ParkingCoordinator(
         hass,
         provider,
-        vehicles_from_options(entry.options),
+        vehicles_from_entry(entry),
         scan_interval_from_options(entry.options),
         entry=entry,
     )
