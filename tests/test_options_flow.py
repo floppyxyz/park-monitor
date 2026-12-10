@@ -1,65 +1,127 @@
-"""Tests for provider settings options flow and entry reload."""
+"""Tests for the options flow."""
 
 from __future__ import annotations
 
-from conftest import make_entry
+from unittest.mock import patch
+
+import pytest
+from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.parking_payment_monitor.const import (
-    DOMAIN,
+    AGGREGATE_SENSORS,
     PROVIDER_SETTINGS,
+    PROVIDERS,
+    SCAN_INTERVAL_MIN,
 )
 
+from conftest import make_entry
 
-async def test_options_flow_edit_provider_settings(hass) -> None:
-    """The dynamic provider-settings step validates new values."""
+SETUP = "custom_components.parking_payment_monitor.async_setup_entry"
+
+
+@pytest.fixture(autouse=True)
+def _patch_setup():
+    with patch(SETUP, return_value=True):
+        yield
+
+
+async def _start(hass, entry, step):
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": step}
+    )
+
+
+async def test_menu_options(hass) -> None:
     entry = make_entry()
     entry.add_to_hass(hass)
-    await hass.async_block_till_done()
-
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "provider_settings"}
-    )
-    assert result["type"] == "form"
-    assert result["step_id"] == "provider_settings"
+    assert result["menu_options"] == [
+        "providers",
+        "provider_settings",
+        "interval",
+        "aggregate",
+        "done",
+    ]
 
-    # invalid key -> form again with error
+
+async def test_options_providers(hass) -> None:
+    entry = make_entry(providers=["mock"])
+    entry.add_to_hass(hass)
+    result = await _start(hass, entry, "providers")
+    assert result["step_id"] == "providers"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"providers": ["wemolo"]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[PROVIDERS] == ["wemolo"]
+    assert entry.options[SCAN_INTERVAL_MIN] == 30
+
+
+async def test_options_providers_requires_one(hass) -> None:
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    result = await _start(hass, entry, "providers")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"providers": []}
+    )
+    assert result["errors"] == {"base": "no_providers_selected"}
+
+
+async def test_options_interval(hass) -> None:
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    result = await _start(hass, entry, "interval")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {SCAN_INTERVAL_MIN: 45}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[SCAN_INTERVAL_MIN] == 45
+    assert entry.options[PROVIDERS] == ["mock"]
+
+
+async def test_options_aggregate(hass) -> None:
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    result = await _start(hass, entry, "aggregate")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {AGGREGATE_SENSORS: False}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[AGGREGATE_SENSORS] is False
+
+
+async def test_options_provider_settings(hass) -> None:
+    entry = make_entry(providers=["mock"])
+    entry.add_to_hass(hass)
+    result = await _start(hass, entry, "provider_settings")
+    assert result["step_id"] == "provider_settings"
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"api_key": "invalid"}
     )
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_configuration"}
-
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"api_key": "new-key"}
     )
-    assert result["type"] == "create_entry"
-    assert entry.options[PROVIDER_SETTINGS] == {"api_key": "new-key"}
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[PROVIDER_SETTINGS]["mock"] == {"api_key": "new-key"}
 
 
-async def test_options_change_reloads_entry(hass) -> None:
-    """Changing vehicles via options reloads the integration with the
-    new vehicle list."""
-    from custom_components.parking_payment_monitor.const import VEHICLES
+async def test_options_provider_settings_without_fields_returns_to_menu(
+    hass,
+) -> None:
+    entry = make_entry(providers=["fair_parken"])
+    entry.add_to_hass(hass)
+    result = await _start(hass, entry, "provider_settings")
+    assert result["type"] is FlowResultType.MENU
 
+
+async def test_options_done(hass) -> None:
     entry = make_entry()
     entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    coordinator_before = hass.data[DOMAIN][entry.entry_id]["coordinator"]
-    assert len(coordinator_before.vehicles) == 1
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "vehicles"}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"vehicles_text": "Kombi: HH-1\nCabrio: B-2"}
-    )
-    assert result["type"] == "create_entry"
-    await hass.async_block_till_done()
-
-    coordinator_after = hass.data[DOMAIN][entry.entry_id]["coordinator"]
-    plates = {v.plate for v in coordinator_after.vehicles}
-    assert plates == {"HH-1", "B-2"}
+    before = dict(entry.options)
+    result = await _start(hass, entry, "done")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert dict(entry.options) == before

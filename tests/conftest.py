@@ -9,55 +9,65 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from homeassistant.config_entries import ConfigSubentryData
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.parking_payment_monitor.const import (
+    AGGREGATE_SENSORS,
+    DEFAULT_SCAN_INTERVAL_MIN,
+    DOMAIN,
+    PROVIDER_SETTINGS,
+    PROVIDERS,
+    SCAN_INTERVAL_MIN,
+    SUBENTRY_TYPE_VEHICLE,
+    VEHICLE_NAME,
+    VEHICLE_PLATE,
+)
+from custom_components.parking_payment_monitor.models import plate_key
+from custom_components.parking_payment_monitor.providers.mock import MockProvider
+
 
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """Make the custom integration loadable in tests."""
 
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-from custom_components.parking_payment_monitor.const import (
-    DEFAULT_SCAN_INTERVAL_MIN,
-    DOMAIN,
-    PROVIDER_ID,
-    PROVIDER_SETTINGS,
-    SCAN_INTERVAL_MIN,
-    VEHICLES,
-    VEHICLE_NAME,
-    VEHICLE_PLATE,
-)
-from custom_components.parking_payment_monitor.coordinator import (
-    ParkingCoordinator,
-    VehicleConfig,
-)
-from custom_components.parking_payment_monitor.providers.mock import MockProvider
-
+@pytest.fixture(autouse=True)
+def reset_mock_provider():
+    """Start every test with a clean MockProvider state."""
+    MockProvider.reset()
+    yield
 
 
 def make_entry(
-    provider_id: str = "mock", plate: str = "HH-AB123", name: str = "Kombi"
+    providers: list[str] | None = None,
+    vehicles: list[tuple[str, str]] | None = None,
+    options: dict | None = None,
 ) -> MockConfigEntry:
-    """Config entry for the mock provider with one vehicle."""
+    """v2 hub entry with the given providers and vehicle subentries."""
+    if providers is None:
+        providers = ["mock"]
+    if vehicles is None:
+        vehicles = [("Kombi", "HH-AB123")]
     return MockConfigEntry(
         domain=DOMAIN,
-        data={PROVIDER_ID: provider_id},
+        version=2,
+        title="Parking Payment Monitor",
+        data={},
         options={
-            PROVIDER_SETTINGS: {"api_key": "test-key"},
-            VEHICLES: [{VEHICLE_NAME: name, VEHICLE_PLATE: plate}],
+            PROVIDERS: providers,
+            PROVIDER_SETTINGS: {"mock": {"api_key": "test-key"}},
             SCAN_INTERVAL_MIN: DEFAULT_SCAN_INTERVAL_MIN,
+            AGGREGATE_SENSORS: True,
+            **(options or {}),
         },
+        subentries_data=[
+            ConfigSubentryData(
+                data={VEHICLE_NAME: name, VEHICLE_PLATE: plate},
+                subentry_type=SUBENTRY_TYPE_VEHICLE,
+                title=name,
+                unique_id=plate_key(plate),
+            )
+            for name, plate in vehicles
+        ],
     )
-
-@pytest.fixture
-def mock_coordinator(hass):
-    """Coordinator wired to the MockProvider with one vehicle."""
-    MockProvider.reset()
-    provider = MockProvider({"api_key": "test-key"})
-    coordinator = ParkingCoordinator(
-        hass,
-        provider,
-        [VehicleConfig(name="Kombi", plate="HH-AB123")],
-        scan_interval_min=30,
-    )
-    return coordinator

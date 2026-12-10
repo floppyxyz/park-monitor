@@ -1,372 +1,398 @@
-"""Config and options flow for the Parking Payment Monitor.
+"""Config, options and vehicle subentry flows.
 
-Supports two setup modes:
-
-- ``all_providers``: enter vehicles once; every registered provider is
-  set up as its own config entry and each checks all vehicles.
-- single provider: set up one specific provider (as before).
-
-Provider-specific settings are rendered dynamically from each
-provider's declared config fields; providers without fields are set
-up without interruption.
+One hub entry (single instance) holds the globally enabled providers,
+their settings and the polling interval. Vehicles are config subentries
+of type ``vehicle``.
 """
 
 from __future__ import annotations
 
-import logging
-from types import MappingProxyType
 from typing import Any
 
 import voluptuous as vol
 
 from homeassistant.config_entries import (
-    SOURCE_USER,
     ConfigEntry,
     ConfigFlow,
+    ConfigFlowResult,
+    ConfigSubentryFlow,
     OptionsFlow,
+    SubentryFlowResult,
 )
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers import config_validation as cv
 
 from .const import (
+    AGGREGATE_SENSORS,
     DEFAULT_SCAN_INTERVAL_MIN,
     DOMAIN,
     MAX_SCAN_INTERVAL_MIN,
     MIN_SCAN_INTERVAL_MIN,
-    MODE_ALL_PROVIDERS,
-    PROVIDER_ID,
     PROVIDER_SETTINGS,
+    PROVIDERS,
     SCAN_INTERVAL_MIN,
+    SUBENTRY_TYPE_VEHICLE,
     VEHICLE_NAME,
     VEHICLE_PLATE,
-    VEHICLES,
 )
 from .coordinator import scan_interval_from_options
+from .models import plate_key
 from .providers.registry import ProviderNotFoundError, ProviderRegistry
 
-_LOGGER = logging.getLogger(__name__)
+HUB_TITLE = "Parking Payment Monitor"
 
 
-def _parse_vehicle_list(raw: str) -> list[dict[str, str]]:
-    """Parse vehicles from a multi-line ``Name: PLATE`` text block."""
-    vehicles: list[dict[str, str]] = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line:
+async def _provider_choices() -> dict[str, str]:
+    """Selectable provider ids -> display names."""
+    choices: dict[str, str] = {}
+    for pid in ProviderRegistry.selectable_providers():
+        try:
+            display, _fields, _caps = await ProviderRegistry.describe(pid)
+        except ProviderNotFoundError:
             continue
-        if ":" in line:
-            name, plate = line.split(":", 1)
-            name, plate = name.strip(), plate.strip()
-        else:
-            name = plate = line
-        if plate:
-            vehicles.append({VEHICLE_NAME: name or plate, VEHICLE_PLATE: plate})
-    return vehicles
+        choices[pid] = display
+    return choices
 
 
-def _vehicle_list_text(vehicles: list[dict[str, str]]) -> str:
-    """Render stored vehicles back into the edit form format."""
-    lines = []
-    for vehicle in vehicles:
-        name = vehicle.get(VEHICLE_NAME, "")
-        plate = vehicle.get(VEHICLE_PLATE, "")
-        lines.append(f"{name}: {plate}" if name != plate else plate)
-    return "\n".join(lines)
+async def _providers_schema(default: list[str]) -> vol.Schema:
+    choices = await _provider_choices()
+    return vol.Schema(
+        {
+            vol.Required(
+                PROVIDERS, default=[p for p in default if p in choices]
+            ): cv.multi_select(choices)
+        }
+    )
+
+
+async def _fields_of(pid: str) -> tuple[str, list]:
+    """Return (display_name, config_fields) or raise ProviderNotFoundError."""
+    display, fields, _caps = await ProviderRegistry.describe(pid)
+    return display, fields
+
+
+async def _validate_settings(pid: str, settings: dict[str, Any]) -> str | None:
+    """Return an error key or None if the settings are valid."""
+    try:
+        provider = await ProviderRegistry.create_provider(pid, settings)
+    except ProviderNotFoundError:
+        return "unknown_provider"
+    if not await provider.validate_configuration():
+        return "invalid_configuration"
+    return None
+
+
+def _settings_schema(fields: list, stored: dict[str, Any]) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(
+                field.key,
+                description={
+                    "suggested_value": stored.get(field.key, field.default)
+                },
+            ): str
+            for field in fields
+        }
+    )
+
+
+async def _pids_with_fields(pids: list[str]) -> list[str]:
+    result = []
+    for pid in pids:
+        try:
+            _display, fields = await _fields_of(pid)
+        except ProviderNotFoundError:
+            continue
+        if fields:
+            result.append(pid)
+    return result
 
 
 class ParkingPaymentMonitorConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle the initial setup."""
+    """Set up the hub: choose providers and their settings."""
 
-    VERSION = 1
+    VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the flow."""
-        self._provider_id: str | None = None
-        self._provider_display: str | None = None
-        self._provider_fields: list = []
-        self._provider_settings: dict[str, Any] = {}
-        # providers actually created in all-providers mode (for tests)
-        self._created: list[str] = []
+        self._providers: list[str] = []
+        self._pending: list[str] = []
+        self._settings: dict[str, dict[str, Any]] = {}
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Choose the setup mode."""
-        provider_ids = ProviderRegistry.available_providers()
-        if not provider_ids:
-            return self.async_abort(reason="no_providers")
+    ) -> ConfigFlowResult:
+        """Choose the enabled providers."""
+        if self._async_current_entries():
+            return self.async_abort(reason="single_instance_allowed")
+        errors: dict[str, str] = {}
         if user_input is not None:
-            if user_input["mode"] == MODE_ALL_PROVIDERS:
-                self._provider_id = None
-                return await self.async_step_vehicles()
-            provider_id = user_input["mode"]
-            try:
-                display, fields, _caps, _vfields = await ProviderRegistry.describe(
-                    provider_id
-                )
-            except ProviderNotFoundError:
-                return self.async_show_form(
-                    step_id="user",
-                    data_schema=self._mode_schema(provider_ids),
-                    errors={"base": "unknown_provider"},
-                )
-            self._provider_id = provider_id
-            self._provider_display = display
-            self._provider_fields = fields
-            if fields:
-                return await self.async_step_provider_settings()
-            return await self.async_step_vehicles()
+            selected = list(user_input.get(PROVIDERS, []))
+            if not selected:
+                errors["base"] = "no_providers_selected"
+            else:
+                self._providers = selected
+                self._pending = await _pids_with_fields(selected)
+                return await self._next_or_create()
         return self.async_show_form(
             step_id="user",
-            data_schema=self._mode_schema(provider_ids),
+            data_schema=await _providers_schema([]),
+            errors=errors,
         )
 
-    @staticmethod
-    def _mode_schema(provider_ids: list[str]) -> vol.Schema:
-        """Mode dropdown: all providers or one specific provider."""
-        choices: dict[str, str] = {MODE_ALL_PROVIDERS: "all_providers"}
-        for pid in provider_ids:
-            choices[pid] = pid
-        return vol.Schema({vol.Required("mode"): vol.In(choices)})
+    async def _next_or_create(self) -> ConfigFlowResult:
+        if self._pending:
+            return await self.async_step_provider_settings()
+        return self.async_create_entry(
+            title=HUB_TITLE,
+            data={},
+            options={
+                PROVIDERS: self._providers,
+                PROVIDER_SETTINGS: self._settings,
+                SCAN_INTERVAL_MIN: DEFAULT_SCAN_INTERVAL_MIN,
+                AGGREGATE_SENSORS: True,
+            },
+        )
 
     async def async_step_provider_settings(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Collect provider-specific settings (e.g. API key)."""
+    ) -> ConfigFlowResult:
+        """Collect settings for the next provider that declares fields."""
+        pid = self._pending[0]
+        display, fields = await _fields_of(pid)
         errors: dict[str, str] = {}
         if user_input is not None:
-            self._provider_settings = dict(user_input)
-            try:
-                provider = await ProviderRegistry.create_provider(
-                    self._provider_id, self._provider_settings
-                )
-            except ProviderNotFoundError:
-                errors["base"] = "unknown_provider"
+            error = await _validate_settings(pid, dict(user_input))
+            if error:
+                errors["base"] = error
             else:
-                if not await provider.validate_configuration():
-                    errors["base"] = "invalid_configuration"
-                else:
-                    return await self.async_step_vehicles()
-        schema = vol.Schema(
-            {
-                vol.Required(
-                    field.key,
-                    description={"suggested_value": field.default},
-                ): str
-                for field in self._provider_fields
-            }
-        )
+                self._settings[pid] = dict(user_input)
+                self._pending.pop(0)
+                return await self._next_or_create()
         return self.async_show_form(
-            step_id="provider_settings", data_schema=schema, errors=errors
-        )
-
-    async def async_step_vehicles(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Enter vehicles (name + license plate)."""
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            vehicles = _parse_vehicle_list(user_input.get("vehicles_text", ""))
-            if not vehicles:
-                errors["vehicles_text"] = "no_vehicles"
-            elif self._provider_id is not None:
-                return self.async_create_entry(
-                    title=self._provider_display or self._provider_id,
-                    data={PROVIDER_ID: self._provider_id},
-                    options={
-                        PROVIDER_SETTINGS: self._provider_settings,
-                        VEHICLES: vehicles,
-                        SCAN_INTERVAL_MIN: DEFAULT_SCAN_INTERVAL_MIN,
-                    },
-                )
-            else:
-                # all-providers mode: one entry per provider
-                self._created = await self._async_create_provider_entries(vehicles)
-                return self.async_abort(reason="entries_created")
-        return self.async_show_form(
-            step_id="vehicles",
-            data_schema=vol.Schema({vol.Required("vehicles_text"): str}),
+            step_id="provider_settings",
+            data_schema=_settings_schema(fields, user_input or {}),
             errors=errors,
-            description_placeholders={
-                "provider": self._provider_display or "",
-            },
+            description_placeholders={"provider": display},
         )
 
-    async def _async_create_provider_entries(
-        self, vehicles: list[dict[str, str]]
-    ) -> list[str]:
-        """Create one config entry per registered provider.
-
-        Providers with config fields get their defaults; the user can
-        adjust them later via the options flow. The reference/test
-        provider ``mock`` is skipped. Returns the created provider ids.
-        """
-        created: list[str] = []
-        skipped: list[str] = []
-        for provider_id in ProviderRegistry.available_providers():
-            if provider_id == "mock":
-                continue
-            try:
-                display, fields, _caps, _vfields = await ProviderRegistry.describe(
-                    provider_id
-                )
-            except ProviderNotFoundError:
-                skipped.append(provider_id)
-                continue
-            settings = {field.key: field.default for field in fields}
-            new_entry = ConfigEntry(
-                version=self.VERSION,
-                minor_version=0,
-                domain=DOMAIN,
-                source=SOURCE_USER,
-                title=display,
-                data={PROVIDER_ID: provider_id},
-                options={
-                    PROVIDER_SETTINGS: settings,
-                    VEHICLES: vehicles,
-                    SCAN_INTERVAL_MIN: DEFAULT_SCAN_INTERVAL_MIN,
-                },
-                discovery_keys=MappingProxyType({}),
-                subentries_data=None,
-                unique_id=f"{DOMAIN}_{provider_id}",
-            )
-            await self.hass.config_entries.async_add(new_entry)
-            created.append(provider_id)
-        if skipped:
-            _LOGGER.warning(
-                "Skipped unavailable providers during all-provider setup: %s",
-                ", ".join(skipped),
-            )
-        return created
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Vehicles are subentries of the hub."""
+        return {SUBENTRY_TYPE_VEHICLE: VehicleSubentryFlow}
 
     @staticmethod
     @callback
-    def async_get_options_flow(
-        config_entry: ConfigEntry,
-    ) -> ParkingPaymentMonitorOptionsFlow:
-        """Create the options flow for an entry."""
-        return ParkingPaymentMonitorOptionsFlow(config_entry)
+    def async_get_options_flow(config_entry: ConfigEntry) -> ParkingOptionsFlow:
+        """Create the options flow."""
+        return ParkingOptionsFlow()
 
 
-class ParkingPaymentMonitorOptionsFlow(OptionsFlow):
-    """Manage vehicles, interval and provider settings of an entry."""
+class VehicleSubentryFlow(ConfigSubentryFlow):
+    """Add or reconfigure a vehicle."""
 
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        """Initialize the options flow."""
-        self._config_entry_ref = config_entry
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add a vehicle."""
+        return await self._async_vehicle_step("user", user_input, None)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Edit an existing vehicle."""
+        return await self._async_vehicle_step(
+            "reconfigure", user_input, self._get_reconfigure_subentry()
+        )
+
+    async def _async_vehicle_step(
+        self, step_id: str, user_input: dict[str, Any] | None, subentry
+    ) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = (user_input.get(VEHICLE_NAME) or "").strip()
+            plate = user_input[VEHICLE_PLATE].strip().upper()
+            key = plate_key(plate)
+            own_id = subentry.subentry_id if subentry else None
+            if not key:
+                errors[VEHICLE_PLATE] = "invalid_plate"
+            elif any(
+                other.subentry_type == SUBENTRY_TYPE_VEHICLE
+                and other.subentry_id != own_id
+                and plate_key(other.data.get(VEHICLE_PLATE, "")) == key
+                for other in self._get_entry().subentries.values()
+            ):
+                errors[VEHICLE_PLATE] = "duplicate_plate"
+            else:
+                data = {VEHICLE_NAME: name, VEHICLE_PLATE: plate}
+                title = name or plate
+                if subentry is None:
+                    return self.async_create_entry(
+                        title=title, data=data, unique_id=key
+                    )
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    subentry,
+                    title=title,
+                    data=data,
+                    unique_id=key,
+                )
+        current = (
+            user_input
+            if user_input is not None
+            else (dict(subentry.data) if subentry else {})
+        )
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    VEHICLE_NAME,
+                    description={"suggested_value": current.get(VEHICLE_NAME, "")},
+                ): str,
+                vol.Required(
+                    VEHICLE_PLATE,
+                    description={"suggested_value": current.get(VEHICLE_PLATE, "")},
+                ): str,
+            }
+        )
+        return self.async_show_form(
+            step_id=step_id, data_schema=schema, errors=errors
+        )
+
+
+class ParkingOptionsFlow(OptionsFlow):
+    """Edit providers, provider settings, interval and aggregate sensors."""
+
+    def __init__(self) -> None:
+        """Initialize the flow."""
+        self._pending: list[str] | None = None
+        self._staged: dict[str, dict[str, Any]] | None = None
 
     @property
-    def _provider_id(self) -> str:
-        return self._config_entry_ref.data[PROVIDER_ID]
+    def _options(self) -> dict[str, Any]:
+        return dict(self.config_entry.options)
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Menu: what to edit."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["vehicles", "interval", "provider_settings", "done"],
+            menu_options=[
+                "providers",
+                "provider_settings",
+                "interval",
+                "aggregate",
+                "done",
+            ],
         )
 
-    async def async_step_vehicles(
+    async def async_step_providers(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Edit the vehicle list of this provider entry."""
+    ) -> ConfigFlowResult:
+        """Change the enabled providers."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            vehicles = _parse_vehicle_list(user_input.get("vehicles_text", ""))
-            if not vehicles:
-                errors["vehicles_text"] = "no_vehicles"
+            selected = list(user_input.get(PROVIDERS, []))
+            if not selected:
+                errors["base"] = "no_providers_selected"
             else:
-                return self._update_options({VEHICLES: vehicles})
-        current = self._config_entry_ref.options.get(VEHICLES, [])
+                return self._update({PROVIDERS: selected})
         return self.async_show_form(
-            step_id="vehicles",
-            data_schema=vol.Schema({vol.Required("vehicles_text"): str}),
+            step_id="providers",
+            data_schema=await _providers_schema(
+                list(self._options.get(PROVIDERS, []))
+            ),
             errors=errors,
-            description_placeholders={
-                "current": _vehicle_list_text(current),
-            },
+        )
+
+    async def async_step_provider_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Step through enabled providers that declare settings."""
+        if self._pending is None:
+            self._pending = await _pids_with_fields(
+                list(self._options.get(PROVIDERS, []))
+            )
+        if not self._pending:
+            self._pending = self._staged = None
+            return await self.async_step_init()
+        pid = self._pending[0]
+        display, fields = await _fields_of(pid)
+        if self._staged is None:
+            self._staged = dict(self._options.get(PROVIDER_SETTINGS, {}))
+        stored_all = self._staged
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            error = await _validate_settings(pid, dict(user_input))
+            if error:
+                errors["base"] = error
+            else:
+                stored_all[pid] = dict(user_input)
+                self._pending.pop(0)
+                if self._pending:
+                    return await self.async_step_provider_settings()
+                self._pending = None
+                self._staged = None
+                return self._update({PROVIDER_SETTINGS: stored_all})
+        stored = stored_all.get(pid, {})
+        return self.async_show_form(
+            step_id="provider_settings",
+            data_schema=_settings_schema(fields, user_input or stored),
+            errors=errors,
+            description_placeholders={"provider": display},
         )
 
     async def async_step_interval(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Edit the scan interval."""
         if user_input is not None:
-            return self._update_options(
+            return self._update(
                 {SCAN_INTERVAL_MIN: int(user_input[SCAN_INTERVAL_MIN])}
             )
-        current = scan_interval_from_options(self._config_entry_ref.options)
         return self.async_show_form(
             step_id="interval",
             data_schema=vol.Schema(
                 {
                     vol.Required(
                         SCAN_INTERVAL_MIN,
-                        default=current,
+                        default=scan_interval_from_options(self._options),
                     ): vol.All(
                         vol.Coerce(int),
-                        vol.Range(min=MIN_SCAN_INTERVAL_MIN, max=MAX_SCAN_INTERVAL_MIN),
+                        vol.Range(
+                            min=MIN_SCAN_INTERVAL_MIN, max=MAX_SCAN_INTERVAL_MIN
+                        ),
                     )
                 }
             ),
         )
 
-    async def async_step_provider_settings(
+    async def async_step_aggregate(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Edit provider-specific settings."""
-        errors: dict[str, str] = {}
-        try:
-            _display, fields, _caps, _vfields = await ProviderRegistry.describe(
-                self._provider_id
-            )
-        except ProviderNotFoundError:
-            return self.async_abort(reason="unknown_provider")
-        if not fields:
-            return await self.async_step_init()
+    ) -> ConfigFlowResult:
+        """Toggle aggregate sensors."""
         if user_input is not None:
-            try:
-                provider = await ProviderRegistry.create_provider(
-                    self._provider_id, dict(user_input)
-                )
-            except ProviderNotFoundError:
-                errors["base"] = "unknown_provider"
-            else:
-                if not await provider.validate_configuration():
-                    errors["base"] = "invalid_configuration"
-                else:
-                    return self._update_options(
-                        {PROVIDER_SETTINGS: dict(user_input)}
-                    )
-        stored = self._config_entry_ref.options.get(PROVIDER_SETTINGS, {})
-        schema = vol.Schema(
-            {
-                vol.Required(
-                    field.key,
-                    description={
-                        "suggested_value": stored.get(field.key, field.default)
-                    },
-                ): str
-                for field in fields
-            }
-        )
+            return self._update({AGGREGATE_SENSORS: bool(user_input[AGGREGATE_SENSORS])})
         return self.async_show_form(
-            step_id="provider_settings", data_schema=schema, errors=errors
+            step_id="aggregate",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        AGGREGATE_SENSORS,
+                        default=self._options.get(AGGREGATE_SENSORS, True),
+                    ): bool
+                }
+            ),
         )
 
     async def async_step_done(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Finish editing without further changes."""
-        return self.async_create_entry(
-            title="", data=dict(self._config_entry_ref.options)
-        )
+    ) -> ConfigFlowResult:
+        """Finish without changes."""
+        return self.async_create_entry(title="", data=self._options)
 
-    def _update_options(self, updates: dict[str, Any]) -> FlowResult:
-        """Merge updates into entry options and finish the flow."""
-        return self.async_create_entry(
-            title="",
-            data={**self._config_entry_ref.options, **updates},
-        )
+    def _update(self, updates: dict[str, Any]) -> ConfigFlowResult:
+        return self.async_create_entry(title="", data={**self._options, **updates})

@@ -4,31 +4,58 @@
     "step": {
       "user": {
         "title": "Parking Payment Monitor",
-        "description": "Alle Anbieter gleichzeitig prüfen oder einen einzelnen Anbieter einrichten.",
+        "description": "Wähle die Parkanbieter, die geprüft werden sollen. Fahrzeuge werden danach als Untereinträge hinzugefügt.",
         "data": {
-          "mode": "Modus"
+          "providers": "Anbieter"
         }
       },
       "provider_settings": {
         "title": "Anbieter-Einstellungen",
         "description": "Der Anbieter {provider} benötigt zusätzliche Einstellungen."
-      },
-      "vehicles": {
-        "title": "Fahrzeuge",
-        "description": "Ein Fahrzeug pro Zeile im Format `Name: KENNZEICHEN`. Der Name ist optional, z. B. `Kombi: HH-AB123` oder nur `HH-AB123`.",
-        "data": {
-          "vehicles_text": "Fahrzeuge"
-        }
       }
     },
     "error": {
-      "unknown_provider": "Unbekannter Anbieter ausgewählt.",
+      "no_providers_selected": "Wähle mindestens einen Anbieter.",
       "invalid_configuration": "Die Anbieter-Einstellungen sind ungültig.",
-      "no_vehicles": "Gib mindestens ein Fahrzeug ein."
+      "unknown_provider": "Unbekannter Anbieter."
     },
     "abort": {
-      "no_providers": "Keine Parkplatz-Anbieter verfügbar.",
-      "entries_created": "Alle Anbieter wurden als separate Einträge eingerichtet. Passe jeden Anbieter unter seinem eigenen Integrationseintrag an."
+      "single_instance_allowed": "Parking Payment Monitor ist bereits eingerichtet.",
+      "no_providers": "Keine Parkplatz-Anbieter verfügbar."
+    }
+  },
+  "config_subentries": {
+    "vehicle": {
+      "entry_type": "Fahrzeug",
+      "initiate_flow": {
+        "user": "Fahrzeug hinzufügen",
+        "reconfigure": "Fahrzeug bearbeiten"
+      },
+      "step": {
+        "user": {
+          "title": "Fahrzeug hinzufügen",
+          "description": "Der Name ist optional; ohne Name wird das Kennzeichen verwendet.",
+          "data": {
+            "name": "Name",
+            "plate": "Kennzeichen"
+          }
+        },
+        "reconfigure": {
+          "title": "Fahrzeug bearbeiten",
+          "description": "Der Name ist optional; ohne Name wird das Kennzeichen verwendet.",
+          "data": {
+            "name": "Name",
+            "plate": "Kennzeichen"
+          }
+        }
+      },
+      "error": {
+        "duplicate_plate": "Ein Fahrzeug mit diesem Kennzeichen existiert bereits.",
+        "invalid_plate": "Gib ein gültiges Kennzeichen ein."
+      },
+      "abort": {
+        "reconfigure_successful": "Fahrzeug aktualisiert."
+      }
     }
   },
   "options": {
@@ -36,18 +63,23 @@
       "init": {
         "title": "Parking Payment Monitor Optionen",
         "menu_options": {
-          "vehicles": "Fahrzeuge bearbeiten",
-          "interval": "Abfrageintervall ändern",
+          "providers": "Anbieter wählen",
           "provider_settings": "Anbieter-Einstellungen ändern",
+          "interval": "Abfrageintervall ändern",
+          "aggregate": "Summen-Sensoren",
           "done": "Fertig"
         }
       },
-      "vehicles": {
-        "title": "Fahrzeuge bearbeiten",
-        "description": "Aktuelle Fahrzeuge:\n\n{current}\n\nGib die neue vollständige Liste ein, ein Fahrzeug pro Zeile im Format `Name: KENNZEICHEN`.",
+      "providers": {
+        "title": "Anbieter",
+        "description": "Wähle die Parkanbieter, die geprüft werden sollen.",
         "data": {
-          "vehicles_text": "Fahrzeuge"
+          "providers": "Anbieter"
         }
+      },
+      "provider_settings": {
+        "title": "Anbieter-Einstellungen",
+        "description": "Einstellungen für den Anbieter {provider}."
       },
       "interval": {
         "title": "Abfrageintervall",
@@ -56,17 +88,17 @@
           "scan_interval": "Intervall (Minuten)"
         }
       },
-      "provider_settings": {
-        "title": "Anbieter-Einstellungen",
-        "description": "Ändere die anbieterspezifischen Einstellungen."
+      "aggregate": {
+        "title": "Summen-Sensoren",
+        "description": "Sensoren erstellen, die alle Fahrzeuge aufsummieren.",
+        "data": {
+          "aggregate_sensors": "Summen-Sensoren"
+        }
       }
     },
     "error": {
+      "no_providers_selected": "Wähle mindestens einen Anbieter.",
       "invalid_configuration": "Die Anbieter-Einstellungen sind ungültig.",
-      "no_vehicles": "Gib mindestens ein Fahrzeug ein.",
-      "unknown_provider": "Unbekannter Anbieter."
-    },
-    "abort": {
       "unknown_provider": "Unbekannter Anbieter."
     }
   }

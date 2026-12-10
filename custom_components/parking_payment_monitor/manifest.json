@@ -9,5 +9,6 @@
   "issue_tracker": "https://github.com/floppyxyz/park-monitor/issues",
   "loggers": ["custom_components.parking_payment_monitor"],
   "requirements": [],
+  "single_config_entry": true,
   "version": "1.0.0"
 }
